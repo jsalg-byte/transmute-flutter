@@ -19,14 +19,33 @@ class SocialHubScreen extends ConsumerStatefulWidget {
 
 class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
   final _searchController = TextEditingController();
-  final _usernameController = TextEditingController();
   bool _saving = false;
+
+  String get _rawQuery => _searchController.text.trim();
+
+  /// Normalized handle with any leading `@` removed.
+  String get _handleCandidate =>
+      _rawQuery.replaceFirst(RegExp(r'^@+'), '').trim();
+
+  bool get _isValidUsernameCandidate =>
+      _handleCandidate.length >= 3 && !_handleCandidate.contains(RegExp(r'\s'));
 
   @override
   void dispose() {
     _searchController.dispose();
-    _usernameController.dispose();
     super.dispose();
+  }
+
+  Future<void> _sendUsernameRequest(String username) async {
+    final clean = username.replaceFirst(RegExp(r'^@+'), '').trim();
+    if (clean.length < 3 || clean.contains(RegExp(r'\s'))) return;
+    await _run(
+      () => ref.read(friendsRepositoryProvider).sendRequest(clean),
+      'Friend request sent to @$clean',
+    );
+    if (mounted) {
+      setState(_searchController.clear);
+    }
   }
 
   @override
@@ -107,41 +126,61 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Reference [18]: Action Buttons: Invite Link & Direct Request
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            children: [
-              ElevatedButton.icon(
-                onPressed: () => _showInviteLinkDialog(context),
-                icon: const Icon(Icons.link_outlined),
-                label: const Text('Invite Friends'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _showAddFriendDialog(context),
-                icon: const Icon(Icons.person_add_outlined),
-                label: const Text('Add by Username'),
-              ),
-            ],
+          // Unified Search + Add by Username bar with Invite Friends action
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final searchField = TextField(
+                controller: _searchController,
+                onChanged: (_) => setState(() {}),
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) {
+                  final record = friendsAsync.asData?.value;
+                  if (_canSendCandidate(record)) {
+                    _sendUsernameRequest(_handleCandidate);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Search friends or add by @username',
+                  hintText: 'Filter by name or type @username to add',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _searchController.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          tooltip: 'Clear',
+                          onPressed: () => setState(_searchController.clear),
+                        )
+                      : null,
+                ),
+              );
+              final inviteButton = SizedBox(
+                height: constraints.maxWidth >= 520 ? 56 : 48,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showInviteLinkDialog(context),
+                  icon: const Icon(Icons.link_outlined, size: 18),
+                  label: const Text('Invite Friends'),
+                ),
+              );
+              if (constraints.maxWidth >= 520) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: searchField),
+                    const SizedBox(width: 10),
+                    inviteButton,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  searchField,
+                  const SizedBox(height: 10),
+                  inviteButton,
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 20),
-
-          // Reference [18]: Search Filter for Friends List
-          TextField(
-            controller: _searchController,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: 'Search friends',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _searchController.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () => setState(_searchController.clear),
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
 
           // Friends Content (Incoming, Friends List, Sent Requests, Activity Feed)
           friendsAsync.when(
@@ -165,8 +204,18 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
     );
   }
 
+  bool _canSendCandidate(FriendsRecord? record) {
+    if (!_isValidUsernameCandidate) return false;
+    if (record == null) return true;
+    final needle = _handleCandidate.toLowerCase();
+    final alreadyKnown = [...record.incoming, ...record.outgoing].any(
+      (item) => item.username.toLowerCase() == needle,
+    );
+    return !alreadyKnown;
+  }
+
   Widget _buildFriendsContent(FriendsRecord record) {
-    final query = _searchController.text.trim().toLowerCase();
+    final query = _handleCandidate.toLowerCase();
     final incoming = record.incoming.where((r) => r.status == 'pending').toList();
     final outgoingPending =
         record.outgoing.where((r) => r.status == 'pending').toList();
@@ -178,10 +227,52 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
       return f.username.toLowerCase().contains(query) ||
           (f.name != null && f.name!.toLowerCase().contains(query));
     }).toList();
+    final showAddCard = _canSendCandidate(record);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (showAddCard) ...[
+          TransmutePanel(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                const Icon(Icons.person_add_outlined, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Add @$_handleCandidate',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        'Send a friend request by username.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: TransmutePalette.of(context).muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  height: 44,
+                  child: FilledButton(
+                    onPressed: _saving
+                        ? null
+                        : () => _sendUsernameRequest(_handleCandidate),
+                    child: const Text('Send Request'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
         if (incoming.isNotEmpty) ...[
           _sectionTitle('Incoming Requests (${incoming.length})'),
           const SizedBox(height: 8),
@@ -488,43 +579,6 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
       letterSpacing: 1.1,
     ),
   );
-
-  void _showAddFriendDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Add Friend by Username'),
-        content: TextField(
-          controller: _usernameController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Username',
-            prefixText: '@',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () {
-              final username = _usernameController.text.trim();
-              Navigator.pop(context);
-              if (username.length >= 3) {
-                _run(
-                  () => ref.read(friendsRepositoryProvider).sendRequest(username),
-                  'Friend request sent to @$username',
-                );
-                _usernameController.clear();
-              }
-            },
-            child: const Text('Send Request'),
-          ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _showInviteLinkDialog(BuildContext context) async {
     try {

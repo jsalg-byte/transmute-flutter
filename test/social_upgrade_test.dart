@@ -148,4 +148,55 @@ void main() {
     expect(find.text('TRANSMUTE · PERSONAL ARCANA'), findsOneWidget);
     expect(find.text('Copy text'), findsOneWidget);
   });
+
+  testWidgets(
+    'SocialHubScreen combines friend search with inline add by username',
+    (tester) async {
+      final store = MockStore();
+      final router = GoRouter(
+        initialLocation: '/friends',
+        routes: [
+          GoRoute(path: '/friends', builder: (_, _) => const SocialHubScreen()),
+          GoRoute(
+            path: '/friends/profile/:userId',
+            builder: (_, _) => const SizedBox(),
+          ),
+          GoRoute(
+            path: '/friends/leaderboards',
+            builder: (_, _) => const SizedBox(),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [mockStoreProvider.overrideWithValue(store)],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Separate "Add by Username" button is gone; unified search/add field exists.
+      expect(find.text('Add by Username'), findsNothing);
+      final field = find.widgetWithText(
+        TextField,
+        'Search friends or add by @username',
+      );
+      expect(field, findsOneWidget);
+
+      // Typing a new handle filters friends and surfaces the inline Add card.
+      await tester.enterText(field, '@mechanic');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add @mechanic'), findsOneWidget);
+      await tester.tap(find.text('Send Request'));
+      await tester.pumpAndSettle();
+
+      expect(
+        store.outgoingFriends.any((f) => f.username == 'mechanic'),
+        isTrue,
+      );
+    },
+  );
 }
