@@ -8,6 +8,7 @@ import '../../../core/providers.dart';
 import '../../../shared/design_system/design_system.dart';
 import '../../../shared/theme/transmute_palette.dart';
 import '../../../shared/widgets/app_shell.dart';
+import 'arcana_pixelator.dart';
 
 class ArcanaScreen extends ConsumerStatefulWidget {
   const ArcanaScreen({super.key});
@@ -40,30 +41,48 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
     final revealed = data.cards
         .where((card) => card.stage != ArcanaStage.unrevealed)
         .length;
+    final mastered = data.cards
+        .where((card) => card.stage == ArcanaStage.mastered)
+        .length;
+    final countsByStage = <ArcanaStage, int>{
+      for (final stage in ArcanaStage.values)
+        stage: data.cards.where((c) => c.stage == stage).length,
+    };
     final cards = _filter == null
         ? data.cards
         : data.cards.where((card) => card.stage == _filter).toList();
 
     return ListView(
+      padding: const EdgeInsets.only(bottom: 32),
       children: [
         _Header(
-          ruleVersion: data.ruleVersion,
           reconciling: _reconciling,
           onReconcile: _reconciling ? null : () => _reconcile(data),
         ),
-        const SizedBox(height: 16),
-        _CollectionProgress(revealed: revealed, total: data.cards.length),
-        const SizedBox(height: 24),
+        const SizedBox(height: 14),
+        _CollectionSummary(
+          revealed: revealed,
+          mastered: mastered,
+          total: data.cards.length,
+          ruleVersion: data.ruleVersion,
+        ),
+        const SizedBox(height: 22),
         const _SectionHeading(
           title: 'Current thread',
-          supporting: 'Pin any revealed card to keep its evidence in view.',
+          supporting:
+              'Pin up to three revealed cards to keep their evidence anchored.',
         ),
         const SizedBox(height: 10),
-        _PinnedThread(data: data, onOpen: _detail),
+        _PinnedThread(
+          data: data,
+          onOpenCard: (card) => _detail(data, card),
+          onPickForSlot: (slot) => _pickCardForSlot(data, slot),
+        ),
         const SizedBox(height: 24),
         const _SectionHeading(
           title: 'Collection',
-          supporting: 'Each stage is confirmed by your saved record.',
+          supporting:
+              'Artwork sharpens with each earned stage and clears completely at Mastered.',
         ),
         const SizedBox(height: 10),
         Semantics(
@@ -72,18 +91,20 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              ChoiceChip(
-                label: const Text('All cards'),
+              _FilterChip(
+                label: 'All cards',
+                count: data.cards.length,
                 selected: _filter == null,
-                onSelected: (_) => setState(() => _filter = null),
+                onSelected: () => setState(() => _filter = null),
               ),
-              ...ArcanaStage.values.map(
-                (stage) => ChoiceChip(
-                  label: Text(_stageLabel(stage)),
+              for (final stage in ArcanaStage.values)
+                _FilterChip(
+                  label: _stageLabel(stage),
+                  count: countsByStage[stage] ?? 0,
                   selected: _filter == stage,
-                  onSelected: (_) => setState(() => _filter = stage),
+                  dotColor: _stageColor(context, stage),
+                  onSelected: () => setState(() => _filter = stage),
                 ),
-              ),
             ],
           ),
         ),
@@ -93,11 +114,9 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
         else
           LayoutBuilder(
             builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 1100
-                  ? 4
-                  : constraints.maxWidth >= 760
+              final columns = constraints.maxWidth >= 1120
                   ? 3
-                  : constraints.maxWidth >= 510
+                  : constraints.maxWidth >= 680
                   ? 2
                   : 1;
               final width =
@@ -105,31 +124,35 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
               return Wrap(
                 spacing: 12,
                 runSpacing: 12,
-                children: cards
-                    .map(
-                      (card) => SizedBox(
-                        width: width,
-                        child: _ArcanaCard(
-                          card: card,
-                          onTap: () => _detail(card),
-                        ),
+                children: [
+                  for (final card in cards)
+                    SizedBox(
+                      width: width,
+                      child: _ArcanaCard(
+                        card: card,
+                        pinnedSlots: _pinnedSlotsFor(data, card.id),
+                        onTap: () => _detail(data, card),
                       ),
-                    )
-                    .toList(),
+                    ),
+                ],
               );
             },
           ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 22),
         Text(
           'Tarot artwork: Oswald Wirth (1889), Bibliothèque nationale de France via Wikimedia Commons (Public Domain).',
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
             color: TransmutePalette.of(context).muted,
           ),
         ),
-        const SizedBox(height: 32),
       ],
     );
   }
+
+  List<ArcanaSlot> _pinnedSlotsFor(ArcanaData data, String cardId) => [
+    for (final slot in ArcanaSlot.values)
+      if (data.pins[slot] == cardId) slot,
+  ];
 
   Future<void> _reconcile(ArcanaData before) async {
     try {
@@ -154,22 +177,53 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
     }
   }
 
-  Future<void> _detail(ArcanaCard card) => showDialog<void>(
+  Future<void> _pinCard(ArcanaSlot slot, ArcanaCard card) async {
+    try {
+      await ref.read(arcanaProvider.notifier).pin(slot, card.id);
+      if (!mounted) return;
+      _notice('Pinned ${card.name} to ${_slotLabel(slot)}.');
+    } on AppFailure catch (error) {
+      if (mounted) _failure(context, error);
+      rethrow;
+    } catch (error) {
+      if (mounted) _notice(_messageFor(error));
+      rethrow;
+    }
+  }
+
+  Future<void> _pickCardForSlot(ArcanaData data, ArcanaSlot slot) async {
+    final revealedCards = data.cards
+        .where((c) => c.stage != ArcanaStage.unrevealed)
+        .toList();
+    if (revealedCards.isEmpty) {
+      _notice('Reveal a card first to pin it to ${_slotLabel(slot)}.');
+      return;
+    }
+    final selected = await showDialog<ArcanaCard>(
+      context: context,
+      builder: (_) => _PinPickerDialog(
+        slot: slot,
+        cards: revealedCards,
+        currentCardId: data.pins[slot],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    try {
+      await _pinCard(slot, selected);
+    } catch (_) {
+      // Handled by _pinCard snackbar.
+    }
+  }
+
+  Future<void> _detail(ArcanaData data, ArcanaCard card) => showDialog<void>(
     context: context,
     builder: (dialogContext) => _ArcanaDetail(
       card: card,
+      pinnedSlots: _pinnedSlotsFor(data, card.id),
       onPin: (slot) async {
-        try {
-          await ref.read(arcanaProvider.notifier).pin(slot, card.id);
-          if (!mounted) return;
+        await _pinCard(slot, card);
+        if (dialogContext.mounted) {
           Navigator.pop(dialogContext);
-          _notice('Pinned ${card.name} in the ${_slotLabel(slot)} thread.');
-        } on AppFailure catch (error) {
-          if (mounted) _failure(context, error);
-          rethrow;
-        } catch (error) {
-          if (mounted) _notice(_messageFor(error));
-          rethrow;
         }
       },
     ),
@@ -181,101 +235,152 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({
-    required this.ruleVersion,
-    required this.reconciling,
-    required this.onReconcile,
-  });
+  const _Header({required this.reconciling, required this.onReconcile});
 
-  final int ruleVersion;
   final bool reconciling;
   final VoidCallback? onReconcile;
 
   @override
-  Widget build(BuildContext context) => Row(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Personal Arcana',
-              style: Theme.of(context).textTheme.displaySmall,
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'A private record of enduring training evidence.',
-              style: TextStyle(color: TransmutePalette.of(context).muted),
-            ),
-            const SizedBox(height: 4),
-            Text('Rule set v$ruleVersion', style: Theme.of(context).textTheme.labelLarge),
-          ],
-        ),
-      ),
-      const SizedBox(width: 12),
-      OutlinedButton.icon(
-        onPressed: onReconcile,
-        icon: reconciling
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.sync),
-        label: Text(reconciling ? 'Reconciling…' : 'Reconcile'),
-      ),
-    ],
-  );
-}
-
-class _CollectionProgress extends StatelessWidget {
-  const _CollectionProgress({required this.revealed, required this.total});
-
-  final int revealed;
-  final int total;
-
-  @override
-  Widget build(BuildContext context) => TransmutePanel(
-    padding: const EdgeInsets.all(16),
-    child: Row(
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    return Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      runSpacing: 12,
       children: [
-        Expanded(
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '$revealed of $total revealed',
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                'Personal Arcana',
+                style: Theme.of(context).textTheme.displaySmall,
               ),
               const SizedBox(height: 4),
               Text(
-                revealed == total
-                    ? 'Every card has a durable record.'
-                    : '${total - revealed} milestone${total - revealed == 1 ? '' : 's'} remain ahead.',
-                style: TextStyle(
-                  color: TransmutePalette.of(context).muted,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                'A private record of enduring training evidence.',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: palette.muted),
               ),
             ],
           ),
         ),
         SizedBox(
-          width: 104,
-          child: Semantics(
-            label: '$revealed of $total cards revealed',
-            value: '$revealed of $total',
-            child: LinearProgressIndicator(
-              value: total == 0 ? 0 : revealed / total,
-            ),
+          height: 48,
+          child: OutlinedButton.icon(
+            onPressed: onReconcile,
+            icon: reconciling
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.sync, size: 18),
+            label: Text(reconciling ? 'Reconciling…' : 'Reconcile'),
           ),
         ),
       ],
-    ),
-  );
+    );
+  }
+}
+
+class _CollectionSummary extends StatelessWidget {
+  const _CollectionSummary({
+    required this.revealed,
+    required this.mastered,
+    required this.total,
+    required this.ruleVersion,
+  });
+
+  final int revealed;
+  final int mastered;
+  final int total;
+  final int ruleVersion;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    final revealedRatio = total == 0 ? 0.0 : (revealed / total).clamp(0.0, 1.0);
+    return TransmutePanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$revealed of $total revealed',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      border: Border.all(color: palette.divider),
+                    ),
+                    child: Text(
+                      '$mastered mastered',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: mastered > 0 ? palette.ready : palette.muted,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                'Rule set v$ruleVersion',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: palette.muted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Semantics(
+            label: '$revealed of $total cards revealed',
+            value: '$revealed of $total',
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(2),
+              child: LinearProgressIndicator(
+                value: revealedRatio,
+                minHeight: 6,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            revealed == total
+                ? 'Every card has a durable record.'
+                : '${total - revealed} unrevealed card${total - revealed == 1 ? '' : 's'} remain ahead.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: palette.muted,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SectionHeading extends StatelessWidget {
@@ -291,88 +396,261 @@ class _SectionHeading extends StatelessWidget {
       const SizedBox(height: 2),
       Text(
         supporting,
-        style: TextStyle(color: TransmutePalette.of(context).muted),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: TransmutePalette.of(context).muted,
+        ),
       ),
     ],
   );
 }
 
-class _PinnedThread extends StatelessWidget {
-  const _PinnedThread({required this.data, required this.onOpen});
-  final ArcanaData data;
-  final ValueChanged<ArcanaCard> onOpen;
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onSelected,
+    this.dotColor,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onSelected;
+  final Color? dotColor;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final columns = constraints.maxWidth >= 760 ? 3 : 1;
-      final width = (constraints.maxWidth - ((columns - 1) * 12)) / columns;
-      return Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        children: ArcanaSlot.values.map((slot) {
-          final id = data.pins[slot];
-          final match = data.cards.where((item) => item.id == id);
-          final card = match.isEmpty ? null : match.first;
-          return SizedBox(
-            width: width,
-            child: TransmutePanel(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 12,
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    return ChoiceChip(
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dotColor != null) ...[
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
               ),
-              child: InkWell(
-                onTap: card == null ? null : () => onOpen(card),
-                child: Row(
-                  children: [
-                    if (card != null) ...[
-                      _ArcanaTarotFrame(
-                        cardId: card.id,
-                        stage: card.stage,
-                        height: 52,
-                        compact: true,
+            ),
+            const SizedBox(width: 6),
+          ],
+          Text(label),
+          const SizedBox(width: 6),
+          Text(
+            '$count',
+            style: TextStyle(
+              color: palette.muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PinnedThread extends StatelessWidget {
+  const _PinnedThread({
+    required this.data,
+    required this.onOpenCard,
+    required this.onPickForSlot,
+  });
+
+  final ArcanaData data;
+  final ValueChanged<ArcanaCard> onOpenCard;
+  final ValueChanged<ArcanaSlot> onPickForSlot;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 760 ? 3 : 1;
+        final width = (constraints.maxWidth - ((columns - 1) * 12)) / columns;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: ArcanaSlot.values.map((slot) {
+            final id = data.pins[slot];
+            final match = data.cards.where((item) => item.id == id);
+            final card = match.isEmpty ? null : match.first;
+            return SizedBox(
+              width: width,
+              child: TransmutePanel(
+                padding: EdgeInsets.zero,
+                child: InkWell(
+                  onTap: card == null
+                      ? () => onPickForSlot(slot)
+                      : () => onOpenCard(card),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 88),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
                       ),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      child: Row(
                         children: [
-                          Text(
-                            _slotLabel(slot),
-                            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                          if (card != null)
+                            _ArcanaTarotFrame(
+                              cardId: card.id,
+                              stage: card.stage,
+                              imageHeight: 56,
+                              compact: true,
+                            )
+                          else
+                            Container(
+                              width: 38,
+                              height: 62,
+                              decoration: BoxDecoration(
+                                color: palette.surface,
+                                border: Border.all(color: palette.divider),
+                              ),
+                              child: Icon(
+                                Icons.add,
+                                size: 18,
+                                color: palette.muted,
+                              ),
+                            ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  _slotLabel(slot).toUpperCase(),
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: palette.muted,
+                                        letterSpacing: 1.0,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  card == null
+                                      ? 'Pin a revealed card'
+                                      : '${card.number} · ${card.name}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleSmall
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: card == null
+                                            ? palette.muted
+                                            : null,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                                const SizedBox(height: 4),
+                                if (card != null)
+                                  _StageBadge(stage: card.stage)
+                                else
+                                  Text(
+                                    'Empty slot',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(color: palette.muted),
+                                  ),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            card == null ? 'No card pinned' : '${card.number} · ${card.name}',
-                            style: TextStyle(
-                              color: TransmutePalette.of(context).muted,
-                              fontSize: 13,
-                              fontFeatures: const [FontFeature.tabularFigures()],
-                            ),
+                          const SizedBox(width: 8),
+                          Icon(
+                            card == null
+                                ? Icons.add_circle_outline
+                                : Icons.chevron_right,
+                            size: 20,
+                            color: palette.muted,
                           ),
                         ],
                       ),
                     ),
-                    card == null
-                        ? const Icon(Icons.add_circle_outline)
-                        : const Icon(Icons.arrow_forward),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          );
-        }).toList(),
-      );
-    },
-  );
+            );
+          }).toList(),
+        );
+      },
+    );
+  }
+}
+
+class _PinPickerDialog extends StatelessWidget {
+  const _PinPickerDialog({
+    required this.slot,
+    required this.cards,
+    required this.currentCardId,
+  });
+
+  final ArcanaSlot slot;
+  final List<ArcanaCard> cards;
+  final String? currentCardId;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Pin to ${_slotLabel(slot)}'),
+      content: SizedBox(
+        width: 380,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final card in cards)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 4,
+                  ),
+                  leading: _ArcanaTarotFrame(
+                    cardId: card.id,
+                    stage: card.stage,
+                    imageHeight: 48,
+                    compact: true,
+                  ),
+                  title: Text('${card.number} · ${card.name}'),
+                  subtitle: Text(_stageLabel(card.stage)),
+                  trailing: currentCardId == card.id
+                      ? const Icon(Icons.check)
+                      : const Icon(Icons.push_pin_outlined),
+                  onTap: () => Navigator.pop(context, card),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
 }
 
 class _ArcanaCard extends StatelessWidget {
-  const _ArcanaCard({required this.card, required this.onTap});
+  const _ArcanaCard({
+    required this.card,
+    required this.pinnedSlots,
+    required this.onTap,
+  });
+
   final ArcanaCard card;
+  final List<ArcanaSlot> pinnedSlots;
   final VoidCallback onTap;
 
   @override
@@ -380,92 +658,132 @@ class _ArcanaCard extends StatelessWidget {
     final revealed = card.stage != ArcanaStage.unrevealed;
     final palette = TransmutePalette.of(context);
     final milestone = card.nextMilestone;
+
     return Semantics(
       button: true,
-      label: '${card.number} ${revealed ? card.name : 'unrevealed'}, ${_stageLabel(card.stage)}',
-      child: InkWell(
-        onTap: onTap,
-        child: Card(
-          clipBehavior: Clip.antiAlias,
+      label:
+          '${card.number} ${revealed ? card.name : 'unrevealed'}, ${_stageLabel(card.stage)}',
+      child: TransmutePanel(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(14),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
               children: [
-                Row(
-                  children: [
-                    Text(
-                      card.number,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Spacer(),
-                    Flexible(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: _StageChip(stage: card.stage),
-                      ),
-                    ),
-                  ],
+                _ArcanaTarotFrame(
+                  cardId: card.id,
+                  stage: card.stage,
+                  imageHeight: 132,
                 ),
-                const SizedBox(height: 12),
-                Center(
-                  child: _ArcanaTarotFrame(
-                    cardId: card.id,
-                    stage: card.stage,
-                    height: 186,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  revealed ? card.name : 'UNREVEALED',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  revealed
-                      ? card.focus
-                      : milestone?.description ??
-                            'Continue the work to discover this card.',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: palette.muted,
-                  ),
-                ),
-                if (milestone != null) ...[
-                  const SizedBox(height: 10),
-                  LinearProgressIndicator(
-                    value: _milestoneProgress(milestone),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${milestone.current} of ${milestone.target} · next: ${_stageLabel(milestone.stage)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(width: 14),
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 144),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                Text(
+                                  card.number,
+                                  style: Theme.of(context).textTheme.labelLarge
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        color: palette.muted,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(child: _StageBadge(stage: card.stage)),
+                                if (pinnedSlots.isNotEmpty) ...[
+                                  const Spacer(),
+                                  Icon(
+                                    Icons.push_pin,
+                                    size: 14,
+                                    color: palette.gold,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              revealed ? card.name : 'Unrevealed',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.w800),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              revealed
+                                  ? card.focus
+                                  : milestone?.description ??
+                                        'Continue the work to discover this card.',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: palette.muted),
+                            ),
+                          ],
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const SizedBox(height: 10),
+                            _StageTrack(stage: card.stage),
+                            const SizedBox(height: 8),
+                            if (milestone != null) ...[
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(2),
+                                child: LinearProgressIndicator(
+                                  value: _milestoneProgress(milestone),
+                                  minHeight: 4,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${milestone.current} of ${milestone.target} · next: ${_stageLabel(milestone.stage)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: palette.muted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ] else if (revealed) ...[
+                              Text(
+                                '${card.stageEvidence.length} confirmed evidence record${card.stageEvidence.length == 1 ? '' : 's'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: palette.ready,
+                                      fontWeight: FontWeight.w700,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
                     ),
                   ),
-                ] else if (revealed) ...[
-                  const SizedBox(height: 10),
-                  Text(
-                    '${card.stageEvidence.length} confirmed evidence record${card.stageEvidence.length == 1 ? '' : 's'}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
+                ),
               ],
             ),
           ),
@@ -475,24 +793,92 @@ class _ArcanaCard extends StatelessWidget {
   }
 }
 
-/// Architectural tarot frame displaying the full Oswald Wirth (1889) card
-/// artwork with a progressive pixelation veil that clears completely only at
-/// [ArcanaStage.mastered].
+/// Four-step stage progress track (Revealed → Refined → Illuminated → Mastered).
+class _StageTrack extends StatelessWidget {
+  const _StageTrack({required this.stage});
+  final ArcanaStage stage;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    final activeColor = _stageColor(context, stage);
+    return Row(
+      children: [
+        for (var step = 1; step <= 4; step += 1) ...[
+          if (step > 1) const SizedBox(width: 4),
+          Expanded(
+            child: Container(
+              height: 3,
+              color: stage.index >= step
+                  ? activeColor
+                  : palette.divider.withValues(alpha: 0.7),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _StageBadge extends StatelessWidget {
+  const _StageBadge({required this.stage});
+  final ArcanaStage stage;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _stageColor(context, stage);
+    final palette = TransmutePalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border.all(color: color.withValues(alpha: 0.75)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 5),
+          Flexible(
+            child: Text(
+              _stageLabel(stage),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: color,
+                fontWeight: FontWeight.w700,
+                height: 1.1,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Snug architectural tarot frame whose inner aperture matches each Oswald
+/// Wirth (1889) card's exact native pixel aspect ratio — zero letterboxing.
+/// Pixelation is performed deterministically via `package:image` until
+/// [ArcanaStage.mastered], where the untouched original scan is revealed.
 class _ArcanaTarotFrame extends StatelessWidget {
   const _ArcanaTarotFrame({
     required this.cardId,
     required this.stage,
-    required this.height,
+    required this.imageHeight,
     this.compact = false,
   });
 
   final String cardId;
   final ArcanaStage stage;
-  final double height;
-  final bool compact;
 
-  /// Standard proportion of the 1889 BnF Oswald Wirth scans (~480 × 810).
-  static const double _tarotAspectRatio = 480 / 810;
+  /// Exact pixel height of the tarot picture inside the frame.
+  final double imageHeight;
+  final bool compact;
 
   static const _assetByCardId = <String, String>{
     'fool': 'assets/transmute/arcana/fool.jpg',
@@ -512,22 +898,24 @@ class _ArcanaTarotFrame extends StatelessWidget {
     'world': 'assets/transmute/arcana/world.jpg',
   };
 
-  /// Number of horizontal pixel blocks decoded for each stage.
-  /// Returns `null` at [ArcanaStage.mastered] to render the unpixelated card.
-  static int? pixelColumnsForStage(ArcanaStage stage) => switch (stage) {
-    ArcanaStage.unrevealed => 7,
-    ArcanaStage.revealed => 11,
-    ArcanaStage.refined => 16,
-    ArcanaStage.illuminated => 24,
-    ArcanaStage.mastered => null,
-  };
-
-  static double _veilAlphaForStage(ArcanaStage stage) => switch (stage) {
-    ArcanaStage.unrevealed => 0.42,
-    ArcanaStage.revealed => 0.22,
-    ArcanaStage.refined => 0.12,
-    ArcanaStage.illuminated => 0.05,
-    ArcanaStage.mastered => 0.0,
+  /// Measured native aspect ratios (width / height) of the bundled BnF scans
+  /// so the inner frame hugs every picture cleanly on all four sides.
+  static const _aspectRatioByCardId = <String, double>{
+    'chariot': 500 / 860,
+    'death': 500 / 836,
+    'emperor': 500 / 847,
+    'fool': 500 / 845,
+    'hanged-man': 500 / 831,
+    'hermit': 500 / 839,
+    'judgement': 500 / 848,
+    'justice': 500 / 842,
+    'magician': 500 / 844,
+    'star': 500 / 838,
+    'strength': 500 / 836,
+    'sun': 500 / 847,
+    'temperance': 500 / 842,
+    'tower': 500 / 851,
+    'world': 500 / 831,
   };
 
   @override
@@ -536,90 +924,64 @@ class _ArcanaTarotFrame extends StatelessWidget {
     final stageColor = _stageColor(context, stage);
     final isMastered = stage == ArcanaStage.mastered;
     final assetPath = _assetByCardId[cardId];
-    final pixelColumns = pixelColumnsForStage(stage);
-    final veilAlpha = _veilAlphaForStage(stage);
-    final matPadding = compact ? 2.5 : 5.0;
+    final aspectRatio = _aspectRatioByCardId[cardId] ?? (500 / 842);
+    final blockSize = ArcanaPixelator.blockSizeForStage(stage);
+    final matPadding = compact ? 2.0 : 4.0;
+    final imageKey = ValueKey(
+      'arcana_art_${compact ? 'pin_' : ''}${cardId}_${stage.name}',
+    );
 
-    final ImageProvider? provider = assetPath == null
-        ? null
-        : (pixelColumns == null
-              ? AssetImage(assetPath)
-              : ResizeImage(
-                  AssetImage(assetPath),
-                  width: pixelColumns,
-                  policy: ResizeImagePolicy.exact,
-                ));
-
-    return SizedBox(
-      height: height,
-      child: AspectRatio(
-        aspectRatio: _tarotAspectRatio,
-        child: Container(
-          padding: EdgeInsets.all(matPadding),
-          decoration: BoxDecoration(
-            color: palette.surface,
-            border: Border.all(
-              color: isMastered ? stageColor : palette.divider,
-              width: isMastered ? 1.5 : 1,
-            ),
+    return Container(
+      padding: EdgeInsets.all(matPadding),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border.all(
+          color: isMastered ? stageColor : palette.divider,
+          width: isMastered ? 1.5 : 1,
+        ),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: palette.raised,
+          border: Border.all(
+            color: isMastered
+                ? stageColor.withValues(alpha: 0.65)
+                : palette.divider.withValues(alpha: 0.85),
+            width: 1,
           ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: palette.raised,
-              border: Border.all(
-                color: isMastered
-                    ? stageColor.withValues(alpha: 0.6)
-                    : palette.divider.withValues(alpha: 0.8),
-                width: 1,
-              ),
-            ),
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (provider != null)
-                    Image(
-                      key: ValueKey(
-                        'arcana_art_${compact ? 'pin_' : ''}${cardId}_${stage.name}',
-                      ),
-                      image: provider,
-                      fit: BoxFit.contain,
-                      filterQuality: pixelColumns == null
-                          ? FilterQuality.high
-                          : FilterQuality.none,
-                      errorBuilder: (_, _, _) => Center(
-                        child: Icon(
-                          Icons.auto_awesome_outlined,
-                          size: compact ? 16 : 28,
-                          color: palette.muted,
-                        ),
-                      ),
-                    )
-                  else
-                    Center(
+        ),
+        child: SizedBox(
+          height: imageHeight,
+          width: imageHeight * aspectRatio,
+          child: ClipRect(
+            child: assetPath == null
+                ? Center(
+                    child: Icon(
+                      Icons.auto_awesome_outlined,
+                      size: compact ? 16 : 28,
+                      color: palette.muted,
+                    ),
+                  )
+                : blockSize == null
+                ? Image(
+                    key: imageKey,
+                    image: AssetImage(assetPath),
+                    fit: BoxFit.fill,
+                    filterQuality: FilterQuality.high,
+                    errorBuilder: (_, _, _) => Center(
                       child: Icon(
                         Icons.auto_awesome_outlined,
                         size: compact ? 16 : 28,
                         color: palette.muted,
                       ),
                     ),
-                  if (pixelColumns != null) ...[
-                    if (veilAlpha > 0)
-                      ColoredBox(
-                        color: palette.surface.withValues(alpha: veilAlpha),
-                      ),
-                    CustomPaint(
-                      painter: _PixelGridOverlayPainter(
-                        columns: pixelColumns,
-                        color: palette.surface.withValues(
-                          alpha: stage == ArcanaStage.unrevealed ? 0.24 : 0.14,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+                  )
+                : _PixelatedTarotImage(
+                    imageKey: imageKey,
+                    assetPath: assetPath,
+                    blockSize: blockSize,
+                    compact: compact,
+                  ),
           ),
         ),
       ),
@@ -627,58 +989,116 @@ class _ArcanaTarotFrame extends StatelessWidget {
   }
 }
 
-class _PixelGridOverlayPainter extends CustomPainter {
-  const _PixelGridOverlayPainter({
-    required this.columns,
-    required this.color,
+class _PixelatedTarotImage extends StatefulWidget {
+  const _PixelatedTarotImage({
+    required this.imageKey,
+    required this.assetPath,
+    required this.blockSize,
+    required this.compact,
   });
 
-  final int columns;
-  final Color color;
+  final Key imageKey;
+  final String assetPath;
+  final int blockSize;
+  final bool compact;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (columns <= 0 || size.width <= 0 || size.height <= 0) return;
-    final cell = size.width / columns;
-    if (cell < 3) return;
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 0.75;
-    for (double x = cell; x < size.width; x += cell) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-    }
-    for (double y = cell; y < size.height; y += cell) {
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+  State<_PixelatedTarotImage> createState() => _PixelatedTarotImageState();
+}
+
+class _PixelatedTarotImageState extends State<_PixelatedTarotImage> {
+  Uint8List? _bytes;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _bytes = ArcanaPixelator.peekCached(widget.assetPath, widget.blockSize);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_bytes == null && !_failed) {
+      _load();
     }
   }
 
   @override
-  bool shouldRepaint(covariant _PixelGridOverlayPainter oldDelegate) =>
-      oldDelegate.columns != columns || oldDelegate.color != color;
-}
+  void didUpdateWidget(covariant _PixelatedTarotImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.assetPath != widget.assetPath ||
+        oldWidget.blockSize != widget.blockSize) {
+      _bytes = ArcanaPixelator.peekCached(widget.assetPath, widget.blockSize);
+      _failed = false;
+      if (_bytes == null) {
+        _load();
+      }
+    }
+  }
 
-class _StageChip extends StatelessWidget {
-  const _StageChip({required this.stage});
-  final ArcanaStage stage;
+  Future<void> _load() async {
+    final bundle = DefaultAssetBundle.of(context);
+    final assetPath = widget.assetPath;
+    final blockSize = widget.blockSize;
+    final bytes = await ArcanaPixelator.loadPixelated(
+      bundle,
+      assetPath,
+      blockSize: blockSize,
+    );
+    if (!mounted ||
+        widget.assetPath != assetPath ||
+        widget.blockSize != blockSize) {
+      return;
+    }
+    setState(() {
+      _bytes = bytes;
+      _failed = bytes == null;
+    });
+  }
 
   @override
-  Widget build(BuildContext context) => Chip(
-    visualDensity: VisualDensity.compact,
-    label: Text(_stageLabel(stage)),
-    side: BorderSide(color: _stageColor(context, stage)),
-    labelStyle: TextStyle(
-      color: _stageColor(context, stage),
-      fontWeight: FontWeight.w700,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    final bytes = _bytes;
+    if (bytes != null) {
+      return Image.memory(
+        bytes,
+        key: widget.imageKey,
+        fit: BoxFit.fill,
+        filterQuality: FilterQuality.none,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => Center(
+          child: Icon(
+            Icons.auto_awesome_outlined,
+            size: widget.compact ? 16 : 28,
+            color: palette.muted,
+          ),
+        ),
+      );
+    }
+    if (_failed) {
+      return Center(
+        child: Icon(
+          Icons.auto_awesome_outlined,
+          size: widget.compact ? 16 : 28,
+          color: palette.muted,
+        ),
+      );
+    }
+    return ColoredBox(color: palette.raised);
+  }
 }
 
 class _ArcanaDetail extends StatefulWidget {
   const _ArcanaDetail({
     required this.card,
+    required this.pinnedSlots,
     required this.onPin,
   });
+
   final ArcanaCard card;
+  final List<ArcanaSlot> pinnedSlots;
   final Future<void> Function(ArcanaSlot slot) onPin;
 
   @override
@@ -686,141 +1106,403 @@ class _ArcanaDetail extends StatefulWidget {
 }
 
 class _ArcanaDetailState extends State<_ArcanaDetail> {
-  bool _pinning = false;
+  ArcanaSlot? _pinningSlot;
+
+  Future<void> _handlePin(ArcanaSlot slot) async {
+    setState(() => _pinningSlot = slot);
+    try {
+      await widget.onPin(slot);
+    } finally {
+      if (mounted) setState(() => _pinningSlot = null);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final card = widget.card;
+    final palette = TransmutePalette.of(context);
     final revealed = card.stage != ArcanaStage.unrevealed;
-    final evidence =
-        card.stageEvidence[card.stage] ??
-        (card.stageEvidence.isNotEmpty ? card.stageEvidence.values.last : null);
     final milestone = card.nextMilestone;
-    return AlertDialog(
-      title: Text(
-        revealed
-            ? '${card.number} · ${card.name}'
-            : '${card.number} · Unrevealed Arcana',
-      ),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
+    final earnedStages = [
+      for (final stage in ArcanaStage.values.reversed)
+        if (card.stageEvidence.containsKey(stage)) stage,
+    ];
+
+    Widget artworkColumn({required double imageHeight}) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _ArcanaTarotFrame(
+          cardId: card.id,
+          stage: card.stage,
+          imageHeight: imageHeight,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          card.stage == ArcanaStage.mastered
+              ? 'Oswald Wirth (1889) · Mastered'
+              : 'Stage ${card.stage.index} of 4 · Clears on Mastered',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: palette.muted,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
+    );
+
+    Widget detailsColumn() => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Center(
-              child: Column(
-                children: [
-                  _ArcanaTarotFrame(
-                    cardId: card.id,
-                    stage: card.stage,
-                    height: 268,
+            _StageBadge(stage: card.stage),
+            if (revealed)
+              Text(
+                card.focus,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(color: palette.muted),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _StageTrack(stage: card.stage),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final stage in const [
+              ArcanaStage.revealed,
+              ArcanaStage.refined,
+              ArcanaStage.illuminated,
+              ArcanaStage.mastered,
+            ])
+              Text(
+                _stageLabel(stage),
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  fontWeight: card.stage.index >= stage.index
+                      ? FontWeight.w700
+                      : FontWeight.w400,
+                  color: card.stage.index >= stage.index
+                      ? _stageColor(context, card.stage)
+                      : palette.muted,
+                ),
+              ),
+          ],
+        ),
+        if (milestone != null) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              border: Border.all(color: palette.divider),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'Next milestone',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${milestone.current} / ${milestone.target}',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  milestone.description,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: _milestoneProgress(milestone),
+                    minHeight: 5,
                   ),
-                  const SizedBox(height: 8),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Toward ${_stageLabel(milestone.stage)}',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: palette.muted),
+                ),
+              ],
+            ),
+          ),
+        ] else if (revealed) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: palette.surface,
+              border: Border.all(color: palette.ready.withValues(alpha: 0.7)),
+            ),
+            child: Text(
+              'All stages earned. Full Oswald Wirth print unlocked.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: palette.ready),
+            ),
+          ),
+        ],
+        if (revealed) ...[
+          const SizedBox(height: 16),
+          Text(
+            'Evidence',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          if (earnedStages.isEmpty)
+            Text(
+              'No evidence summary was returned.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: palette.muted),
+            )
+          else
+            for (final stage in earnedStages) ...[
+              _EvidenceRecordTile(
+                stage: stage,
+                evidence: card.stageEvidence[stage]!,
+              ),
+              const SizedBox(height: 8),
+            ],
+          const SizedBox(height: 12),
+          Text(
+            'Pin to thread',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final slot in ArcanaSlot.values)
+                SizedBox(
+                  height: 44,
+                  child: widget.pinnedSlots.contains(slot)
+                      ? FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.of(context).radius,
+                              ),
+                            ),
+                          ),
+                          onPressed: _pinningSlot != null
+                              ? null
+                              : () => _handlePin(slot),
+                          icon: _pinningSlot == slot
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.push_pin, size: 16),
+                          label: Text(_slotLabel(slot)),
+                        )
+                      : OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                DesignTokens.of(context).radius,
+                              ),
+                            ),
+                          ),
+                          onPressed: _pinningSlot != null
+                              ? null
+                              : () => _handlePin(slot),
+                          icon: _pinningSlot == slot
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.push_pin_outlined, size: 16),
+                          label: Text(_slotLabel(slot)),
+                        ),
+                ),
+            ],
+          ),
+        ] else ...[
+          const SizedBox(height: 14),
+          Text(
+            'This card remains hidden until its first milestone is confirmed in your training record.',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.muted),
+          ),
+        ],
+      ],
+    );
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      revealed
+                          ? '${card.number} · ${card.name}'
+                          : '${card.number} · Unrevealed Arcana',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    onPressed: _pinningSlot != null
+                        ? null
+                        : () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const Divider(height: 20),
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 520;
+                    return SingleChildScrollView(
+                      child: wide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 184,
+                                  child: Center(
+                                    child: artworkColumn(imageHeight: 256),
+                                  ),
+                                ),
+                                const SizedBox(width: 20),
+                                Expanded(child: detailsColumn()),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Center(child: artworkColumn(imageHeight: 224)),
+                                const SizedBox(height: 16),
+                                detailsColumn(),
+                              ],
+                            ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: _pinningSlot != null
+                      ? null
+                      : () => Navigator.pop(context),
+                  child: const Text('Close'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EvidenceRecordTile extends StatelessWidget {
+  const _EvidenceRecordTile({required this.stage, required this.evidence});
+
+  final ArcanaStage stage;
+  final ArcanaEvidence evidence;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border.all(color: palette.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _StageBadge(stage: stage),
+              if (evidence.earnedAt != null) ...[
+                const Spacer(),
+                Text(
+                  _dateLabel(evidence.earnedAt!),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: palette.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            evidence.summary ?? 'Stage confirmed.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          if (evidence.stats.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final entry in evidence.stats.entries)
                   Text(
-                    card.stage == ArcanaStage.mastered
-                        ? 'Oswald Wirth Tarot (1889) · Mastered'
-                        : 'Pixelated until Mastered (${card.stage.index} of 4)',
-                    textAlign: TextAlign.center,
+                    '${_humanize(entry.key)}: ${entry.value}',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: TransmutePalette.of(context).muted,
+                      color: palette.muted,
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
-                ],
-              ),
+              ],
             ),
-            const SizedBox(height: 14),
-            _StageChip(stage: card.stage),
-            const SizedBox(height: 14),
-            if (revealed) ...[
-              Text(card.focus),
-              const SizedBox(height: 14),
-              Text('Evidence', style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 4),
-              Text(evidence?.summary ?? 'No evidence summary was returned.'),
-              if (evidence?.earnedAt != null) ...[
-                const SizedBox(height: 4),
-                Text('Earned ${_dateLabel(evidence!.earnedAt!)}'),
-              ],
-              if (evidence?.stats.isNotEmpty == true) ...[
-                const SizedBox(height: 10),
-                ...evidence!.stats.entries.map(
-                  (entry) => Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text('${_humanize(entry.key)}: ${entry.value}'),
-                  ),
-                ),
-              ],
-            ] else
-              const Text(
-                'This card remains hidden until its next milestone is confirmed.',
-              ),
-            if (milestone != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                'Next milestone',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 4),
-              Text(milestone.description),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: _milestoneProgress(milestone),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '${milestone.current} of ${milestone.target} toward ${_stageLabel(milestone.stage)}',
-              ),
-            ] else if (revealed) ...[
-              const SizedBox(height: 16),
-              const Text('All stages are earned.'),
-            ],
           ],
-        ),
+        ],
       ),
-      actions: [
-        if (revealed)
-          PopupMenuButton<ArcanaSlot>(
-            enabled: !_pinning,
-            tooltip: 'Pin card',
-            onSelected: (slot) async {
-              setState(() => _pinning = true);
-              try {
-                await widget.onPin(slot);
-              } finally {
-                if (mounted) setState(() => _pinning = false);
-              }
-            },
-            itemBuilder: (_) => [
-              for (final slot in ArcanaSlot.values)
-                PopupMenuItem(
-                  value: slot,
-                  child: Text('Pin to ${_slotLabel(slot)}'),
-                ),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _pinning
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.push_pin_outlined),
-                  const SizedBox(width: 8),
-                  Text(_pinning ? 'Pinning…' : 'Pin card'),
-                ],
-              ),
-            ),
-          ),
-        TextButton(
-          onPressed: _pinning ? null : () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-      ],
     );
   }
 }
@@ -833,24 +1515,24 @@ class _ArcanaLoading extends StatelessWidget {
     children: [
       Text('Personal Arcana', style: Theme.of(context).textTheme.displaySmall),
       const SizedBox(height: 16),
-      const _Skeleton(height: 96),
+      const _Skeleton(height: 92),
       const SizedBox(height: 24),
       const _Skeleton(height: 20, width: 150),
       const SizedBox(height: 12),
       LayoutBuilder(
-        builder: (_, constraints) => Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: List.generate(
-            constraints.maxWidth >= 510 ? 4 : 3,
-            (_) => SizedBox(
-              width: constraints.maxWidth >= 510
-                  ? (constraints.maxWidth - 12) / 2
-                  : constraints.maxWidth,
-              child: const _Skeleton(height: 226),
+        builder: (_, constraints) {
+          final columns = constraints.maxWidth >= 680 ? 2 : 1;
+          final width =
+              (constraints.maxWidth - ((columns - 1) * 12)) / columns;
+          return Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: List.generate(
+              4,
+              (_) => SizedBox(width: width, child: const _Skeleton(height: 160)),
             ),
-          ),
-        ),
+          );
+        },
       ),
     ],
   );
@@ -911,8 +1593,8 @@ class _EmptyFilter extends StatelessWidget {
   const _EmptyFilter();
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: const Padding(
+  Widget build(BuildContext context) => const Card(
+    child: Padding(
       padding: EdgeInsets.all(20),
       child: Text(
         'No cards have reached this stage yet. Reconcile when new record evidence is available.',
@@ -946,10 +1628,17 @@ Color _stageColor(BuildContext context, ArcanaStage stage) {
   };
 }
 
-String _humanize(String value) => value.replaceAllMapped(
-  RegExp(r'([a-z])([A-Z])'),
-  (match) => '${match.group(1)} ${match.group(2)}',
-);
+String _humanize(String value) {
+  final spaced = value
+      .replaceAll('_', ' ')
+      .replaceAllMapped(
+        RegExp(r'([a-z])([A-Z])'),
+        (match) => '${match.group(1)} ${match.group(2)!.toLowerCase()}',
+      )
+      .trim();
+  if (spaced.isEmpty) return spaced;
+  return '${spaced[0].toUpperCase()}${spaced.substring(1)}';
+}
 
 String _dateLabel(DateTime value) => '${value.month}/${value.day}/${value.year}';
 

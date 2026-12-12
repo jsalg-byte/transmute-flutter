@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image/image.dart' as img;
 import 'package:transmute_flutter/core/domain/models.dart';
 import 'package:transmute_flutter/core/domain/repositories.dart';
 import 'package:transmute_flutter/core/providers.dart';
+import 'package:transmute_flutter/features/arcana/presentation/arcana_pixelator.dart';
 import 'package:transmute_flutter/features/arcana/presentation/arcana_screen.dart';
 
 class _StageShowcaseArcanaRepo implements ArcanaRepository {
@@ -113,9 +116,47 @@ void main() {
     expect(find.textContaining('No cards have reached this stage yet'), findsOneWidget);
   });
 
+  test('ArcanaPixelator produces uniform mosaic pixel blocks via package:image', () {
+    // Build a deterministic 24x24 gradient source image.
+    final source = img.Image(width: 24, height: 24);
+    for (var y = 0; y < 24; y += 1) {
+      for (var x = 0; x < 24; x += 1) {
+        source.setPixelRgb(x, y, x * 10, y * 10, 128);
+      }
+    }
+    final sourceBytes = Uint8List.fromList(img.encodePng(source));
+
+    final coarseBytes = ArcanaPixelator.pixelateBytes(
+      sourceBytes,
+      blockSize: 8,
+      width: 24,
+    );
+    final fineBytes = ArcanaPixelator.pixelateBytes(
+      sourceBytes,
+      blockSize: 4,
+      width: 24,
+    );
+
+    expect(coarseBytes, isNotNull);
+    expect(fineBytes, isNotNull);
+    expect(coarseBytes, isNot(equals(fineBytes)));
+
+    final decoded = img.decodePng(coarseBytes!)!;
+    // All pixels inside the top-left 8x8 block share the exact same color.
+    final p0 = decoded.getPixel(0, 0);
+    final p1 = decoded.getPixel(7, 7);
+    expect(p1.r, p0.r);
+    expect(p1.g, p0.g);
+    expect(p1.b, p0.b);
+    // Adjacent block has a different color.
+    final nextBlock = decoded.getPixel(8, 8);
+    expect(nextBlock.r, isNot(p0.r));
+  });
+
   testWidgets(
     'Arcana frames Oswald Wirth artwork pixelated until mastered',
     (tester) async {
+      ArcanaPixelator.clearCache();
       final router = GoRouter(
         routes: [
           GoRoute(path: '/', builder: (_, _) => const ArcanaScreen()),
@@ -131,27 +172,42 @@ void main() {
           child: MaterialApp.router(routerConfig: router),
         ),
       );
+      // Let real asset bundle loads + package:image pixelation finish.
+      await tester.runAsync(() async {
+        for (final (id, stage) in const [
+          ('magician', ArcanaStage.unrevealed),
+          ('fool', ArcanaStage.revealed),
+          ('chariot', ArcanaStage.refined),
+          ('sun', ArcanaStage.illuminated),
+        ]) {
+          final size = ArcanaPixelator.blockSizeForStage(stage)!;
+          await ArcanaPixelator.loadPixelated(
+            rootBundle,
+            'assets/transmute/arcana/$id.jpg',
+            blockSize: size,
+          );
+        }
+      });
       await tester.pumpAndSettle();
 
       // Scroll through the collection and inspect each stage's artwork Image.
-      for (final (id, stage, expectedPixelWidth) in const [
-        ('magician', ArcanaStage.unrevealed, 7),
-        ('fool', ArcanaStage.revealed, 11),
-        ('chariot', ArcanaStage.refined, 16),
-        ('sun', ArcanaStage.illuminated, 24),
-        ('world', ArcanaStage.mastered, null),
+      for (final (id, stage, isPixelated) in const [
+        ('magician', ArcanaStage.unrevealed, true),
+        ('fool', ArcanaStage.revealed, true),
+        ('chariot', ArcanaStage.refined, true),
+        ('sun', ArcanaStage.illuminated, true),
+        ('world', ArcanaStage.mastered, false),
       ]) {
         final artFinder = find.byKey(ValueKey('arcana_art_${id}_${stage.name}'));
         await tester.scrollUntilVisible(artFinder, 300);
+        await tester.pumpAndSettle();
         final imageWidget = tester.widget<Image>(artFinder.last);
-        expect(imageWidget.fit, BoxFit.contain);
-        if (expectedPixelWidth == null) {
+        expect(imageWidget.fit, BoxFit.fill);
+        if (!isPixelated) {
           expect(imageWidget.image, isA<AssetImage>());
           expect(imageWidget.filterQuality, FilterQuality.high);
         } else {
-          expect(imageWidget.image, isA<ResizeImage>());
-          final resized = imageWidget.image as ResizeImage;
-          expect(resized.width, expectedPixelWidth);
+          expect(imageWidget.image, isA<MemoryImage>());
           expect(imageWidget.filterQuality, FilterQuality.none);
         }
       }
