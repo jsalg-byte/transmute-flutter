@@ -343,8 +343,7 @@ class _GoalDialogState extends ConsumerState<_GoalDialog> {
   @override
   void initState() {
     super.initState();
-    final weightUnit =
-        ref.read(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final weightUnit = ref.read(preferredWeightUnitProvider);
     unit.text = weightUnit.name;
   }
 
@@ -360,8 +359,7 @@ class _GoalDialogState extends ConsumerState<_GoalDialog> {
   @override
   Widget build(BuildContext context) {
     final exercisesAsync = ref.watch(exerciseSearchProvider(''));
-    final weightUnit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final weightUnit = ref.watch(preferredWeightUnitProvider);
 
     return AlertDialog(
       title: const Text('New measurable goal'),

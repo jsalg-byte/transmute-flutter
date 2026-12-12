@@ -40,8 +40,7 @@ final repositoryModeProvider =
     );
 
 class RepositoryModeController extends Notifier<RepositoryMode> {
-  @override
-  RepositoryMode build() =>
+  static RepositoryMode get configuredDefault =>
       const String.fromEnvironment(
             'TRANSMUTE_REPOSITORY_MODE',
             defaultValue: 'mock',
@@ -50,7 +49,12 @@ class RepositoryModeController extends Notifier<RepositoryMode> {
       ? RepositoryMode.api
       : RepositoryMode.mock;
 
+  @override
+  RepositoryMode build() => configuredDefault;
+
   void select(RepositoryMode mode) => state = mode;
+
+  void resetToDefault() => state = build();
 }
 
 final apiLoginAvailableProvider = Provider<bool>(
@@ -292,6 +296,24 @@ final preferencesRepositoryProvider = Provider<PreferencesRepository>(
 final preferencesProvider = FutureProvider<UserPreferences>(
   (ref) => ref.watch(preferencesRepositoryProvider).read(),
 );
+
+/// Canonical weight-unit source for all visual surfaces.
+///
+/// Prefers the signed-in user's hydrated unit while preferences are loading or
+/// invalidating across account switches (such as demo → newly created account),
+/// and stays in sync once live preferences resolve.
+final preferredWeightUnitProvider = Provider<WeightUnit>((ref) {
+  final auth = ref.watch(authControllerProvider);
+  final prefsAsync = ref.watch(preferencesProvider);
+  final authUser = auth.user;
+  if (authUser != null) {
+    if (!prefsAsync.isLoading && prefsAsync.hasValue) {
+      return prefsAsync.requireValue.weightUnit;
+    }
+    return authUser.weightUnit;
+  }
+  return prefsAsync.asData?.value.weightUnit ?? WeightUnit.lb;
+});
 const defaultThemePreference = ThemePreference(
   palette: ThemePalette.transmute,
   brightness: PreferenceBrightness.light,
@@ -496,10 +518,9 @@ class AuthController extends Notifier<AuthState> {
       final session = await ref
           .read(authRepositoryProvider)
           .login(username, password);
-      state = AuthState(
-        AuthStatus.signedIn,
-        await _withSavedWeightUnit(session.user),
-      );
+      _invalidateUserScopedProviders();
+      final hydratedUser = await _withSavedWeightUnit(session.user);
+      state = AuthState(AuthStatus.signedIn, hydratedUser);
     } on AppFailure catch (error) {
       state = AuthState(AuthStatus.signedOut, null, error.message);
     } catch (_) {
@@ -521,12 +542,9 @@ class AuthController extends Notifier<AuthState> {
       final session = await ref
           .read(authRepositoryProvider)
           .register(username, password, displayName: displayName);
-      state = AuthState(
-        AuthStatus.signedIn,
-        await _withSavedWeightUnit(session.user),
-        null,
-        true,
-      );
+      _invalidateUserScopedProviders();
+      final hydratedUser = await _withSavedWeightUnit(session.user);
+      state = AuthState(AuthStatus.signedIn, hydratedUser, null, true);
     } on AppFailure catch (error) {
       state = AuthState(AuthStatus.signedOut, null, error.message);
     } catch (_) {
@@ -539,15 +557,53 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> logout() async {
+    final wasMock = ref.read(repositoryModeProvider) == RepositoryMode.mock;
     await ref.read(authRepositoryProvider).logout();
-    ref.invalidate(activeSessionProvider);
+    ref.read(repositoryModeProvider.notifier).resetToDefault();
+    if (wasMock) {
+      ref.invalidate(mockStoreProvider);
+    }
+    _invalidateUserScopedProviders();
     ref.read(themeOverrideProvider.notifier).set(null);
     state = const AuthState(AuthStatus.signedOut);
+  }
+
+  void _invalidateUserScopedProviders() {
+    ref.invalidate(preferencesProvider);
+    ref.invalidate(themePreferenceProvider);
+    ref.invalidate(socialPreferencesProvider);
+    ref.invalidate(activeSessionProvider);
+    ref.invalidate(plansProvider);
+    ref.invalidate(historyProvider);
+    ref.invalidate(recentRecordProvider);
+    ref.invalidate(lastPerformedPlanDayProvider);
+    ref.invalidate(workoutEntryProvider);
+    ref.invalidate(dailyOverviewProvider);
+    ref.invalidate(dailyRecommendationProvider);
+    ref.invalidate(nextWorkoutRecommendationProvider);
+    ref.invalidate(exerciseRanksProvider);
+    ref.invalidate(rankOverviewProvider);
+    ref.invalidate(overallRankHistoryProvider);
+    ref.invalidate(rankAnalysisProvider);
+    ref.invalidate(trainingAnalyticsProvider);
+    ref.invalidate(progressRecordProvider);
+    ref.invalidate(bodyweightMeasurementsProvider);
+    ref.invalidate(goalsProvider);
+    ref.invalidate(progressionProvider);
+    ref.invalidate(streakProvider);
+    ref.invalidate(nutritionRecordProvider);
+    ref.invalidate(fastingRecordProvider);
+    ref.invalidate(recoveryCheckinsProvider);
+    ref.invalidate(friendsProvider);
+    ref.invalidate(arcanaProvider);
+    ref.invalidate(trainingBlocksProvider);
+    ref.invalidate(weeklyReviewsProvider);
   }
 
   void setWeightUnit(WeightUnit unit) {
     final user = state.user;
     if (user == null) return;
+    ref.invalidate(preferencesProvider);
     state = AuthState(
       AuthStatus.signedIn,
       User(

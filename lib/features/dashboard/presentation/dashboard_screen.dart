@@ -546,9 +546,7 @@ class _TrainingSummary extends ConsumerWidget {
         (period: TrainingPeriod.fourteenDays, metric: TrainingMetric.volume),
       ),
     );
-    final unit =
-        ref.watch(preferencesProvider).asData?.value.weightUnit ??
-        WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     final palette = TransmutePalette.of(context);
 
     return analyticsAsync.when(
@@ -936,9 +934,7 @@ class _TodayGoalsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = TransmutePalette.of(context);
-    final unit =
-        ref.watch(preferencesProvider).asData?.value.weightUnit ??
-        WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     final goalsAsync = ref.watch(goalsProvider);
     final latestWeight = ref.watch(latestBodyweightProvider);
 
@@ -1003,20 +999,33 @@ class _TodayGoalsSection extends ConsumerWidget {
         }
 
         // We have either a bodyweight goal or a logged measurement
-        final currentWeightKg = latestWeight?.weightKg ?? bodyGoal?.current;
+        final goalIsLb = bodyGoal?.unit.toLowerCase().contains('lb') ?? false;
+        final currentWeightKg = latestWeight?.weightKg ??
+            (bodyGoal != null
+                ? (goalIsLb ? bodyGoal.current / 2.2046226218 : bodyGoal.current)
+                : null);
         final currentWeightDisplay = currentWeightKg != null
             ? (unit == WeightUnit.lb ? currentWeightKg * 2.2046226218 : currentWeightKg)
             : null;
-        final targetWeightDisplay = bodyGoal != null
-            ? (bodyGoal.unit.toLowerCase().contains('lb') && unit == WeightUnit.kg
-                ? bodyGoal.target / 2.2046226218
-                : (!bodyGoal.unit.toLowerCase().contains('lb') && unit == WeightUnit.lb
-                    ? bodyGoal.target * 2.2046226218
-                    : bodyGoal.target))
+        final targetWeightKg = bodyGoal != null
+            ? (goalIsLb ? bodyGoal.target / 2.2046226218 : bodyGoal.target)
+            : null;
+        final targetWeightDisplay = targetWeightKg != null
+            ? (unit == WeightUnit.lb ? targetWeightKg * 2.2046226218 : targetWeightKg)
+            : null;
+        final baselineWeightKg = bodyGoal != null
+            ? (goalIsLb ? bodyGoal.baseline / 2.2046226218 : bodyGoal.baseline)
             : null;
 
-        final ratio = bodyGoal != null && currentWeightKg != null
-            ? _calculateGoalRatio(bodyGoal.baseline, bodyGoal.target, currentWeightKg)
+        final ratio =
+            baselineWeightKg != null &&
+                targetWeightKg != null &&
+                currentWeightKg != null
+            ? _calculateGoalRatio(
+                baselineWeightKg,
+                targetWeightKg,
+                currentWeightKg,
+              )
             : (bodyGoal?.progressRatio ?? 0.0);
 
         final daysLeft = bodyGoal?.daysRemaining;

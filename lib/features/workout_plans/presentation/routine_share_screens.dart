@@ -427,40 +427,43 @@ class _SharedRoutineBody extends ConsumerWidget {
   }
 }
 
-class _RoutineSnapshotCard extends StatelessWidget {
+class _RoutineSnapshotCard extends ConsumerWidget {
   const _RoutineSnapshotCard({required this.snapshot, required this.heading});
   final RoutineShareSnapshot snapshot;
   final String heading;
 
   @override
-  Widget build(BuildContext context) => TransmutePanel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(heading, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: DesignSpace.xs),
-        Text(
-          '${snapshot.totalSets} sets · ${snapshot.exercises.length} exercises · ${snapshot.folderName}',
-        ),
-        const Divider(height: DesignSpace.xl),
-        for (final pair in snapshot.exercises.indexed) ...[
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unit = ref.watch(preferredWeightUnitProvider);
+    return TransmutePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(heading, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: DesignSpace.xs),
           Text(
-            '${pair.$1 + 1}. ${pair.$2.name}',
-            style: Theme.of(context).textTheme.titleMedium,
+            '${snapshot.totalSets} sets · ${snapshot.exercises.length} exercises · ${snapshot.folderName}',
           ),
-          Text(
-            _exerciseTarget(pair.$2),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (pair.$1 < snapshot.exercises.length - 1)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: DesignSpace.sm),
-              child: Divider(height: 1),
+          const Divider(height: DesignSpace.xl),
+          for (final pair in snapshot.exercises.indexed) ...[
+            Text(
+              '${pair.$1 + 1}. ${pair.$2.name}',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
+            Text(
+              _exerciseTarget(pair.$2, unit),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (pair.$1 < snapshot.exercises.length - 1)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: DesignSpace.sm),
+                child: Divider(height: 1),
+              ),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class _ShareStatusCard extends StatelessWidget {
@@ -676,7 +679,7 @@ class _RoutineImportDialogState extends State<_RoutineImportDialog> {
   );
 }
 
-String _exerciseTarget(RoutineShareExercise exercise) {
+String _exerciseTarget(RoutineShareExercise exercise, WeightUnit unit) {
   if (exercise.trackingMode == ExerciseTrackingMode.timed) {
     final seconds = exercise.targetDurationSeconds ?? 0;
     final duration = seconds >= 60
@@ -686,7 +689,7 @@ String _exerciseTarget(RoutineShareExercise exercise) {
   }
   final weight = exercise.targetWeightKg == null
       ? ''
-      : ' · ${exercise.targetWeightKg!.toStringAsFixed(1)} kg';
+      : ' · ${displayWeight(exercise.targetWeightKg!, unit)}';
   return '${exercise.targetSets} × ${exercise.targetReps} reps$weight';
 }
 

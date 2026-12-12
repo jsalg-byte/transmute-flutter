@@ -23,8 +23,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final history = ref.watch(historyProvider);
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     return AppShell(
       title: 'Workout history',
       child: Column(
@@ -281,8 +280,7 @@ class _CompletedDetail extends ConsumerWidget {
   final WorkoutSession session;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     return ListView(
       children: [
         TextButton.icon(
@@ -379,8 +377,7 @@ class WorkoutShareScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final detail = ref.watch(sessionDetailProvider(sessionId));
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     return AppShell(
       title: 'Workout record',
       child: detail.when(

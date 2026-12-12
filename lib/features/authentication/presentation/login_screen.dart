@@ -28,6 +28,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void initState() {
     super.initState();
     _registering = widget.initiallyRegistering;
+    if (_registering &&
+        ref.read(apiLoginAvailableProvider) &&
+        ref.read(repositoryModeProvider) == RepositoryMode.mock) {
+      Future<void>.microtask(
+        () => ref.read(repositoryModeProvider.notifier).resetToDefault(),
+      );
+    }
   }
 
   @override
@@ -35,6 +42,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initiallyRegistering != widget.initiallyRegistering) {
       _registering = widget.initiallyRegistering;
+      if (_registering &&
+          ref.read(apiLoginAvailableProvider) &&
+          ref.read(repositoryModeProvider) == RepositoryMode.mock) {
+        Future<void>.microtask(
+          () => ref.read(repositoryModeProvider.notifier).resetToDefault(),
+        );
+      }
     }
   }
 

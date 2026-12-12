@@ -257,6 +257,7 @@ class _PlanCreationDialogState extends ConsumerState<_PlanCreationDialog> {
   );
 
   Widget _assistantContent(BuildContext context) {
+    final unit = ref.watch(preferredWeightUnitProvider);
     if (_draft != null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -269,7 +270,7 @@ class _PlanCreationDialogState extends ConsumerState<_PlanCreationDialog> {
             Text(day.name, style: const TextStyle(fontWeight: FontWeight.bold)),
             for (final exercise in day.exercises)
               Text(
-                '${exercise.exerciseName} · ${exercise.targetSets} × ${exercise.targetReps ?? '—'}${exercise.targetWeightKg == null ? '' : ' at ${exercise.targetWeightKg} kg'}',
+                '${exercise.exerciseName} · ${exercise.targetSets} × ${exercise.targetReps ?? '—'}${exercise.targetWeightKg == null ? '' : ' at ${displayWeight(exercise.targetWeightKg!, unit)}'}',
               ),
           ],
           TextButton(
@@ -917,8 +918,7 @@ class _PrescriptionCard extends ConsumerWidget {
   final bool canMoveDown;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     return TransmutePanel(
       padding: EdgeInsets.zero,
       child: ListTile(

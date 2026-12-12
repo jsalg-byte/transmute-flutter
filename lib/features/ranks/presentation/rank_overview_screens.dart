@@ -453,9 +453,7 @@ class RankAnalysisScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final analysisAsync = ref.watch(rankAnalysisProvider);
-    final unit =
-        ref.watch(preferencesProvider).asData?.value.weightUnit ??
-        WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
 
     return AppShell(
       title: 'Rank analysis',

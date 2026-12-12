@@ -151,9 +151,7 @@ class _ProfileActivitySectionState
     final analyticsAsync = ref.watch(
       trainingAnalyticsProvider((period: _period, metric: _metric)),
     );
-    final unit =
-        ref.watch(preferencesProvider).asData?.value.weightUnit ??
-        WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     final palette = TransmutePalette.of(context);
 
     return Column(
@@ -466,9 +464,7 @@ class _ProfileStrengthGoalsSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = TransmutePalette.of(context);
-    final unit =
-        ref.watch(preferencesProvider).asData?.value.weightUnit ??
-        WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
     final goalsAsync = ref.watch(goalsProvider);
 
     return goalsAsync.when(
@@ -519,17 +515,32 @@ class _ProfileStrengthGoalsSection extends ConsumerWidget {
             .where((r) => r.exercise.id == topGoal.exerciseId)
             .firstOrNull;
 
-        // Current value: prefer rank bestValue (confirmed estimated 1RM or max rep) if available
-        final currentEstimated1RM = rank?.bestValue ?? topGoal.current;
-        final currentDisplay = (topGoal.unit.toLowerCase().contains('lb') || unit == WeightUnit.lb)
-            ? (topGoal.unit.toLowerCase().contains('kg') ? currentEstimated1RM * 2.2046226218 : currentEstimated1RM)
-            : currentEstimated1RM;
-        final targetDisplay = (topGoal.unit.toLowerCase().contains('lb') || unit == WeightUnit.lb)
-            ? (topGoal.unit.toLowerCase().contains('kg') ? topGoal.target * 2.2046226218 : topGoal.target)
+        // Normalize both rank e1RM (always kg) and goal values (in topGoal.unit)
+        // into the user's preferred weight unit when the goal is weight-based.
+        final normalizedGoalUnit = topGoal.unit.trim().toLowerCase();
+        final goalIsLb = normalizedGoalUnit.contains('lb');
+        final goalIsKg = normalizedGoalUnit.contains('kg');
+        final goalIsWeight = goalIsLb || goalIsKg;
+        final displayUnitLabel = goalIsWeight ? unit.name : topGoal.unit;
+
+        double toKgValue(double value) =>
+            goalIsLb ? value / 2.2046226218 : value;
+        double fromKgValue(double valueKg) =>
+            unit == WeightUnit.lb ? valueKg * 2.2046226218 : valueKg;
+
+        final currentKg = rank?.bestValue ?? toKgValue(topGoal.current);
+        final baselineKg = toKgValue(topGoal.baseline);
+        final targetKg = toKgValue(topGoal.target);
+
+        final currentDisplay = goalIsWeight
+            ? fromKgValue(currentKg)
+            : (rank?.bestValue ?? topGoal.current);
+        final targetDisplay = goalIsWeight
+            ? fromKgValue(targetKg)
             : topGoal.target;
 
-        final ratio = (topGoal.target - topGoal.baseline).abs() > 0.0001
-            ? ((currentEstimated1RM - topGoal.baseline) / (topGoal.target - topGoal.baseline)).clamp(0.0, 1.0)
+        final ratio = (targetKg - baselineKg).abs() > 0.0001
+            ? ((currentKg - baselineKg) / (targetKg - baselineKg)).clamp(0.0, 1.0)
             : topGoal.progressRatio;
 
         final daysLeft = topGoal.daysRemaining;
@@ -562,11 +573,12 @@ class _ProfileStrengthGoalsSection extends ConsumerWidget {
                               currentDisplay.toStringAsFixed(1),
                               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                                 fontWeight: FontWeight.bold,
+                                fontFeatures: const [FontFeature.tabularFigures()],
                               ),
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              topGoal.unit,
+                              displayUnitLabel,
                               style: Theme.of(context).textTheme.titleSmall?.copyWith(
                                 color: palette.muted,
                               ),
@@ -583,10 +595,11 @@ class _ProfileStrengthGoalsSection extends ConsumerWidget {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Target: ${targetDisplay.toStringAsFixed(1)} ${topGoal.unit}'
+                          'Target: ${targetDisplay.toStringAsFixed(1)} $displayUnitLabel'
                           '${daysLeft >= 0 ? ' · $daysLeft days left' : ' · Overdue'}',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: palette.muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ],

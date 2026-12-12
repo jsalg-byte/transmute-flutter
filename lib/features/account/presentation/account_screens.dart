@@ -321,26 +321,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
-  Widget _weightCard(UserPreferences preferences) => TransmutePanel(
-    padding: const EdgeInsets.all(16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Weight unit', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 8),
-        SegmentedButton<WeightUnit>(
-          segments: const [
-            ButtonSegment(value: WeightUnit.lb, label: Text('lbs')),
-            ButtonSegment(value: WeightUnit.kg, label: Text('kg')),
-          ],
-          selected: {preferences.weightUnit},
-          onSelectionChanged: _saving
-              ? null
-              : (value) => _setWeight(value.first),
-        ),
-      ],
-    ),
-  );
+  Widget _weightCard(UserPreferences _) {
+    final selectedUnit = ref.watch(preferredWeightUnitProvider);
+    return TransmutePanel(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Weight unit', style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          SegmentedButton<WeightUnit>(
+            segments: const [
+              ButtonSegment(value: WeightUnit.lb, label: Text('lbs')),
+              ButtonSegment(value: WeightUnit.kg, label: Text('kg')),
+            ],
+            selected: {selectedUnit},
+            onSelectionChanged: _saving
+                ? null
+                : (value) => _setWeight(value.first),
+          ),
+        ],
+      ),
+    );
+  }
   Widget _activePlanCard(
     UserPreferences preferences,
     AsyncValue<List<WorkoutPlan>> plans,
@@ -499,6 +502,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _setWeight(WeightUnit unit) => _run(() async {
     await ref.read(preferencesRepositoryProvider).setWeightUnit(unit);
     ref.read(authControllerProvider.notifier).setWeightUnit(unit);
+    ref.invalidate(plansProvider);
+    ref.invalidate(activeSessionProvider);
+    ref.invalidate(historyProvider);
+    ref.invalidate(trainingAnalyticsProvider);
+    ref.invalidate(bodyweightMeasurementsProvider);
+    ref.invalidate(goalsProvider);
+    ref.invalidate(exerciseRanksProvider);
+    ref.invalidate(rankOverviewProvider);
+    ref.invalidate(rankAnalysisProvider);
   }, 'Weight unit saved.');
   Future<void> _setActivePlan(String? id) => _run(
     () => ref.read(preferencesRepositoryProvider).setActivePlan(id),

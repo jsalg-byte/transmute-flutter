@@ -1161,10 +1161,12 @@ class _ExerciseCardState extends ConsumerState<_ExerciseCard> {
   Set<String>? _setIdsBeforeSave;
   String? _deletingSetId;
   bool _demoExpanded = false;
+  late WeightUnit _draftUnit;
 
   @override
   void initState() {
     super.initState();
+    _draftUnit = ref.read(preferredWeightUnitProvider);
     _addDrafts(_initialDraftCount(widget.exercise));
   }
 
@@ -1225,11 +1227,24 @@ class _ExerciseCardState extends ConsumerState<_ExerciseCard> {
     _drafts.clear();
   }
 
+  void _syncDraftUnit(WeightUnit nextUnit) {
+    if (_draftUnit == nextUnit) return;
+    final previousUnit = _draftUnit;
+    _draftUnit = nextUnit;
+    if (widget.exercise.trackingMode == ExerciseTrackingMode.timed) return;
+    for (final draft in _drafts) {
+      final parsed = double.tryParse(draft.weight.text.trim());
+      if (parsed == null) continue;
+      final weightKg = toKg(parsed, previousUnit);
+      draft.weight.text = _number(fromKg(weightKg, nextUnit));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 600;
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.watch(preferredWeightUnitProvider);
+    _syncDraftUnit(unit);
     final exercise = widget.exercise;
     final visibleSets = _setIdsBeforeSave == null
         ? exercise.sets
@@ -1469,8 +1484,7 @@ class _ExerciseCardState extends ConsumerState<_ExerciseCard> {
       _error = null;
     });
     try {
-      final unit =
-          ref.read(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+      final unit = ref.read(preferredWeightUnitProvider);
       final submission = await ref
           .read(activeSessionProvider.notifier)
           .createSet(
@@ -1528,8 +1542,7 @@ class _ExerciseCardState extends ConsumerState<_ExerciseCard> {
   }
 
   double _displayWeight(double weightKg) {
-    final unit =
-        ref.read(authControllerProvider).user?.weightUnit ?? WeightUnit.kg;
+    final unit = ref.read(preferredWeightUnitProvider);
     return unit == WeightUnit.lb ? weightKg * 2.2046226218 : weightKg;
   }
 

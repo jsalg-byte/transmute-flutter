@@ -199,7 +199,7 @@ class RankDetailScreen extends ConsumerWidget {
                   if (item.nextThreshold != null) ...[
                     const SizedBox(height: 12),
                     Text(
-                      'Next threshold: ${_formatValue(context, item, item.nextThreshold!)}',
+                      'Next threshold: ${_formatValue(item, item.nextThreshold!, ref.watch(preferredWeightUnitProvider))}',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ],
@@ -224,7 +224,11 @@ class RankDetailScreen extends ConsumerWidget {
                   child: ListTile(
                     leading: const Icon(Icons.verified_outlined),
                     title: Text(
-                      _formatValue(context, item, evidence.value),
+                      _formatValue(
+                        item,
+                        evidence.value,
+                        ref.watch(preferredWeightUnitProvider),
+                      ),
                       style: const TextStyle(
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
@@ -267,17 +271,28 @@ class _RankCalculatorScreenState extends ConsumerState<RankCalculatorScreen> {
   @override
   Widget build(BuildContext context) {
     final library = ref.watch(exerciseRanksProvider((query: '', mode: null)));
-    final value = double.tryParse(_value.text);
-    final baseline = double.tryParse(_baseline.text);
-    final preview = _exercise == null || value == null || value <= 0
+    final unit = ref.watch(preferredWeightUnitProvider);
+    final rawValue = double.tryParse(_value.text);
+    final rawBaseline = double.tryParse(_baseline.text);
+    final valueKg = rawValue == null
+        ? null
+        : (_mode == ExerciseTrackingMode.timed || unit == WeightUnit.kg
+              ? rawValue
+              : toKg(rawValue, unit));
+    final baselineKg = rawBaseline == null
+        ? null
+        : (_mode == ExerciseTrackingMode.timed || unit == WeightUnit.kg
+              ? rawBaseline
+              : toKg(rawBaseline, unit));
+    final preview = _exercise == null || valueKg == null || valueKg <= 0
         ? null
         : ref
               .read(exerciseRankRepositoryProvider)
               .preview(
                 exercise: _exercise!,
                 mode: _mode,
-                value: value,
-                baselineValue: baseline,
+                value: valueKg,
+                baselineValue: baselineKg,
               );
     return AppShell(
       title: 'Rank calculator',
@@ -339,7 +354,7 @@ class _RankCalculatorScreenState extends ConsumerState<RankCalculatorScreen> {
             decoration: InputDecoration(
               labelText: _mode == ExerciseTrackingMode.timed
                   ? 'Best duration in seconds'
-                  : 'Comparable result (estimated 1RM in kg, or max reps if unweighted)',
+                  : 'Comparable result (estimated 1RM in ${unit == WeightUnit.lb ? 'lb' : 'kg'}, or max reps if unweighted)',
             ),
           ),
           const SizedBox(height: 12),
@@ -402,143 +417,143 @@ class RankTabs extends StatelessWidget {
   );
 }
 
-class _RankCard extends StatelessWidget {
+class _RankCard extends ConsumerWidget {
   const _RankCard({required this.rank, required this.onTap});
   final ExerciseRank rank;
   final VoidCallback onTap;
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: '${rank.exercise.name} ${rank.tier?.name ?? 'unranked'}',
-    child: TransmutePanel(
-      padding: EdgeInsets.zero,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unit = ref.watch(preferredWeightUnitProvider);
+    return Semantics(
+      button: true,
+      label: '${rank.exercise.name} ${rank.tier?.name ?? 'unranked'}',
+      child: TransmutePanel(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(16),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  rank.tier == null
+                      ? (rank.isProvisional ? 'PROVISIONAL' : 'UNRANKED')
+                      : '${rank.tier!.name.toUpperCase()} ${rank.subdivision ?? ''}',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const Spacer(),
+                Icon(
+                  rank.tier == null
+                      ? Icons.auto_awesome_outlined
+                      : Icons.workspace_premium,
+                  size: 48,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  rank.exercise.name,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  rank.bestValue == null
+                      ? 'Needs qualifying evidence'
+                      : 'Best ${_formatValue(rank, rank.bestValue!, unit)}',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: rank.isRanked
+                      ? (rank.progressPoints! / 100).clamp(0, 1)
+                      : 0,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  rank.isRanked
+                      ? '${rank.progressPoints} points'
+                      : '2 dates to establish',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RankSummary extends ConsumerWidget {
+  const _RankSummary({required this.rank});
+  final ExerciseRank rank;
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final unit = ref.watch(preferredWeightUnitProvider);
+    return TransmutePanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Text(
-                rank.tier == null
-                    ? (rank.isProvisional ? 'PROVISIONAL' : 'UNRANKED')
-                    : '${rank.tier!.name.toUpperCase()} ${rank.subdivision ?? ''}',
-                style: Theme.of(context).textTheme.labelLarge,
-              ),
-              const Spacer(),
               Icon(
-                rank.tier == null
-                    ? Icons.auto_awesome_outlined
-                    : Icons.workspace_premium,
-                size: 48,
+                rank.isRanked
+                    ? Icons.workspace_premium
+                    : Icons.auto_awesome_outlined,
+                size: 42,
                 color: Theme.of(context).colorScheme.primary,
               ),
-              const SizedBox(height: 10),
-              Text(
-                rank.exercise.name,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                rank.bestValue == null
-                    ? 'Needs qualifying evidence'
-                    : 'Best ${_formatValue(context, rank, rank.bestValue!)}',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(height: 10),
-              LinearProgressIndicator(
-                value: rank.isRanked
-                    ? (rank.progressPoints! / 100).clamp(0, 1)
-                    : 0,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                rank.isRanked
-                    ? '${rank.progressPoints} points'
-                    : '2 dates to establish',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  rank.isRanked
+                      ? '${rank.tier!.name} ${rank.subdivision ?? ''}'
+                      : rank.isProvisional
+                      ? 'Provisional evidence'
+                      : 'Unranked',
+                  style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),
             ],
           ),
-        ),
-      ),
-    ),
-  );
-}
-
-class _RankSummary extends StatelessWidget {
-  const _RankSummary({required this.rank});
-  final ExerciseRank rank;
-  @override
-  Widget build(BuildContext context) => TransmutePanel(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(
-              rank.isRanked
-                  ? Icons.workspace_premium
-                  : Icons.auto_awesome_outlined,
-              size: 42,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                rank.isRanked
-                    ? '${rank.tier!.name} ${rank.subdivision ?? ''}'
-                    : rank.isProvisional
-                    ? 'Provisional evidence'
-                    : 'Unranked',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
+          const SizedBox(height: 14),
+          Text(
+            rank.isRanked
+                ? '${rank.progressPoints} Transmute progress points'
+                : 'Two qualifying sessions on different dates are required.',
+          ),
+          if (rank.bestValue != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Best comparable result: ${_formatValue(rank, rank.bestValue!, unit)}',
             ),
           ],
-        ),
-        const SizedBox(height: 14),
-        Text(
-          rank.isRanked
-              ? '${rank.progressPoints} Transmute progress points'
-              : 'Two qualifying sessions on different dates are required.',
-        ),
-        if (rank.bestValue != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            'Best comparable result: ${_formatValue(context, rank, rank.bestValue!)}',
+          if (rank.baselineValue != null)
+            Text('Baseline: ${_formatValue(rank, rank.baselineValue!, unit)}'),
+          const SizedBox(height: 10),
+          LinearProgressIndicator(
+            value: rank.isRanked ? (rank.progressPoints! / 100).clamp(0, 1) : 0,
           ),
         ],
-        if (rank.baselineValue != null)
-          Text('Baseline: ${_formatValue(context, rank, rank.baselineValue!)}'),
-        const SizedBox(height: 10),
-        LinearProgressIndicator(
-          value: rank.isRanked ? (rank.progressPoints! / 100).clamp(0, 1) : 0,
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
 
-String _formatValue(BuildContext context, ExerciseRank rank, double value) {
+String _formatValue(ExerciseRank rank, double value, WeightUnit unit) {
   if (rank.metric == ExerciseRankMetric.maxDurationSeconds)
     return '${value.round()} sec';
   if (rank.metric == ExerciseRankMetric.maxReps) return '${value.round()} reps';
-  final unit =
-      ProviderScope.containerOf(
-        context,
-        listen: false,
-      ).read(authControllerProvider).user?.weightUnit ??
-      WeightUnit.lb;
   final display = unit == WeightUnit.lb ? value * 2.2046226218 : value;
   return '${display.toStringAsFixed(1)} ${unit == WeightUnit.lb ? 'lb' : 'kg'} e1RM';
 }

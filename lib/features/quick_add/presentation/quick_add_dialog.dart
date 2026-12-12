@@ -33,8 +33,7 @@ class _QuickAddWorkoutDialogState extends ConsumerState<QuickAddWorkoutDialog> {
   @override
   Widget build(BuildContext context) {
     final exercises = ref.watch(exerciseSearchProvider(_search.text));
-    final unit =
-        ref.watch(authControllerProvider).user?.weightUnit ?? WeightUnit.lb;
+    final unit = ref.watch(preferredWeightUnitProvider);
     final cardio = _selected?.category == 'cardio';
     return AlertDialog(
       title: const Text('Quick Add Workout'),
