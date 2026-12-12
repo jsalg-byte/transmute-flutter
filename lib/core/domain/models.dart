@@ -388,6 +388,8 @@ class TrainingBlock {
     required this.targetSessionsPerWeek,
     required this.status,
     this.note,
+    this.endedReason,
+    this.replacementBlockId,
     this.sessions = const [],
   });
   final String id;
@@ -397,6 +399,8 @@ class TrainingBlock {
   final int targetSessionsPerWeek;
   final TrainingBlockStatus status;
   final String? note;
+  final String? endedReason;
+  final String? replacementBlockId;
   final List<ScheduledBlockSession> sessions;
 }
 

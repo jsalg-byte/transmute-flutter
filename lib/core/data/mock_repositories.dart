@@ -3823,6 +3823,8 @@ class MockPlanningRepository implements PlanningRepository {
       targetSessionsPerWeek: block.targetSessionsPerWeek,
       status: block.status,
       note: block.note,
+      endedReason: block.endedReason,
+      replacementBlockId: block.replacementBlockId,
       sessions: block.sessions,
     );
     _store.blocks.insert(0, created);
@@ -3834,6 +3836,8 @@ class MockPlanningRepository implements PlanningRepository {
     String blockId, {
     TrainingBlockStatus? status,
     String? note,
+    String? endedReason,
+    String? replacementBlockId,
   }) async {
     final index = _store.blocks.indexWhere((block) => block.id == blockId);
     if (index < 0) {
@@ -3851,6 +3855,8 @@ class MockPlanningRepository implements PlanningRepository {
       targetSessionsPerWeek: old.targetSessionsPerWeek,
       status: status ?? old.status,
       note: note ?? old.note,
+      endedReason: endedReason ?? old.endedReason,
+      replacementBlockId: replacementBlockId ?? old.replacementBlockId,
       sessions: old.sessions,
     );
     _store.blocks[index] = updated;

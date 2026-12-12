@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/domain/models.dart';
 import '../../../core/domain/recovery.dart';
+import '../../../core/domain/repositories.dart';
 import '../../../core/providers.dart';
 import '../../../shared/design_system/design_system.dart';
 import '../../../shared/theme/transmute_palette.dart';
@@ -450,90 +451,404 @@ class _RecoverySection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final recovery = ref.watch(recoveryOverviewProvider);
-    return recovery.when(
-      skipLoadingOnRefresh: true,
-      loading: () => const TransmuteStatePanel(
-        kind: TransmuteStateKind.loading,
-        title: 'Reading recovery',
-        message: 'Your workout is ready while recovery loads.',
-      ),
-      error: (_, _) => TransmuteStatePanel(
-        kind: TransmuteStateKind.error,
-        title: 'Recovery unavailable',
-        message: 'You can still start or choose a workout.',
-        action: TransmuteButton(
-          label: 'Retry recovery',
-          icon: Icons.refresh,
-          onPressed: () => ref.invalidate(recoveryOverviewProvider),
-        ),
-      ),
-      data: (groups) {
-        if (groups.isEmpty) {
-          return const TransmuteStatePanel(
-            kind: TransmuteStateKind.empty,
-            title: 'No recovery record yet',
-            message: 'Complete a workout to see muscle recovery here.',
-          );
-        }
-        final ready = groups
-            .where((g) => g.stage == RecoveryStage.ready)
-            .length;
-        final recovering = groups
-            .where((g) => g.stage == RecoveryStage.recovering)
-            .length;
-        final needsRest = groups
-            .where((g) => g.stage == RecoveryStage.needsRest)
-            .length;
-        return TransmutePanel(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final map = RecoveryAnatomy(
-                groups: groups,
-                compact: constraints.maxWidth < 560,
-              );
-              final detail = Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Based on completed workouts',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '$ready ready · $recovering recovering · $needsRest need rest',
-                  ),
-                  const SizedBox(height: 8),
-                  for (final group
-                      in groups
-                          .where((g) => g.stage != RecoveryStage.ready)
-                          .take(4))
-                    Padding(
-                      padding: const EdgeInsets.only(top: 5),
-                      child: Text(
-                        '${group.name}: ${group.stage == RecoveryStage.recovering ? 'recovering' : 'needs rest'}',
-                      ),
-                    ),
-                ],
-              );
-              if (constraints.maxWidth < 560) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [map, const SizedBox(height: 12), detail],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: map),
-                  const SizedBox(width: 24),
-                  Expanded(child: detail),
-                ],
-              );
-            },
+    final checkins = ref.watch(recoveryCheckinsProvider).asData?.value ?? const [];
+    final now = DateTime.now();
+    final todayCheckin = checkins
+        .where(
+          (item) =>
+              item.date.year == now.year &&
+              item.date.month == now.month &&
+              item.date.day == now.day,
+        )
+        .firstOrNull;
+    final weekStart = DateTime(now.year, now.month, now.day)
+        .subtract(Duration(days: (now.weekday - 1)));
+    final weekCheckinCount = checkins
+        .where(
+          (item) => !DateTime(
+            item.date.year,
+            item.date.month,
+            item.date.day,
+          ).isBefore(weekStart),
+        )
+        .length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        recovery.when(
+          skipLoadingOnRefresh: true,
+          loading: () => const TransmuteStatePanel(
+            kind: TransmuteStateKind.loading,
+            title: 'Reading recovery',
+            message: 'Your workout is ready while recovery loads.',
           ),
-        );
-      },
+          error: (_, _) => TransmuteStatePanel(
+            kind: TransmuteStateKind.error,
+            title: 'Recovery unavailable',
+            message: 'You can still start or choose a workout.',
+            action: TransmuteButton(
+              label: 'Retry recovery',
+              icon: Icons.refresh,
+              onPressed: () => ref.invalidate(recoveryOverviewProvider),
+            ),
+          ),
+          data: (groups) {
+            if (groups.isEmpty) {
+              return const TransmuteStatePanel(
+                kind: TransmuteStateKind.empty,
+                title: 'No recovery record yet',
+                message: 'Complete a workout to see muscle recovery here.',
+              );
+            }
+            final ready = groups
+                .where((g) => g.stage == RecoveryStage.ready)
+                .length;
+            final recovering = groups
+                .where((g) => g.stage == RecoveryStage.recovering)
+                .length;
+            final needsRest = groups
+                .where((g) => g.stage == RecoveryStage.needsRest)
+                .length;
+            return TransmutePanel(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final map = RecoveryAnatomy(
+                    groups: groups,
+                    compact: constraints.maxWidth < 560,
+                  );
+                  final detail = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Based on completed workouts',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '$ready ready · $recovering recovering · $needsRest need rest',
+                        style: const TextStyle(
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final group
+                          in groups
+                              .where((g) => g.stage != RecoveryStage.ready)
+                              .take(4))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: Text(
+                            '${group.name}: ${group.stage == RecoveryStage.recovering ? 'recovering' : 'needs rest'}',
+                          ),
+                        ),
+                    ],
+                  );
+                  if (constraints.maxWidth < 560) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [map, const SizedBox(height: 12), detail],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: map),
+                      const SizedBox(width: 24),
+                      Expanded(child: detail),
+                    ],
+                  );
+                },
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+        _RecoveryCheckinStrip(
+          todayCheckin: todayCheckin,
+          weekCheckinCount: weekCheckinCount,
+          onLog: () => _showRecoveryCheckinDialog(context, ref, todayCheckin),
+        ),
+      ],
     );
   }
+}
+
+class _RecoveryCheckinStrip extends StatelessWidget {
+  const _RecoveryCheckinStrip({
+    required this.todayCheckin,
+    required this.weekCheckinCount,
+    required this.onLog,
+  });
+
+  final RecoveryCheckin? todayCheckin;
+  final int weekCheckinCount;
+  final VoidCallback onLog;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    final summary = todayCheckin == null
+        ? 'Log daily energy, sleep, soreness, and stress.'
+        : [
+            'Energy ${todayCheckin!.recoveryScore}/5',
+            if (todayCheckin!.sleepHours != null)
+              '${todayCheckin!.sleepHours!.toStringAsFixed(1)}h sleep',
+            if (todayCheckin!.sorenessScore != null)
+              'Soreness ${todayCheckin!.sorenessScore}/5',
+            if (todayCheckin!.stressScore != null)
+              'Stress ${todayCheckin!.stressScore}/5',
+          ].join(' · ');
+
+    return TransmutePanel(
+      padding: const EdgeInsets.all(14),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 10,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  todayCheckin == null
+                      ? 'DAILY RECOVERY CHECK-IN · $weekCheckinCount/4 THIS WEEK'
+                      : 'TODAY’S CHECK-IN · $weekCheckinCount/4 THIS WEEK',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: palette.oxide,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.1,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  summary,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 48),
+            ),
+            onPressed: onLog,
+            icon: Icon(
+              todayCheckin == null
+                  ? Icons.fact_check_outlined
+                  : Icons.edit_outlined,
+              size: 18,
+            ),
+            label: Text(
+              todayCheckin == null ? 'Log check-in' : 'Update check-in',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showRecoveryCheckinDialog(
+  BuildContext context,
+  WidgetRef ref,
+  RecoveryCheckin? existing,
+) async {
+  final saved = await showDialog<RecoveryCheckin>(
+    context: context,
+    builder: (_) => _RecoveryCheckinDialog(existing: existing),
+  );
+  if (saved == null) return;
+
+  try {
+    await ref.read(recoveryRepositoryProvider).saveCheckin(saved);
+    ref.invalidate(recoveryCheckinsProvider);
+    ref.invalidate(recoveryOverviewProvider);
+    ref.invalidate(dailyOverviewProvider);
+    ref.invalidate(dailyRecommendationProvider);
+    ref.invalidate(arcanaProvider);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Recovery check-in saved.')),
+      );
+    }
+  } on AppFailure catch (failure) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(failure.message)),
+      );
+    }
+  }
+}
+
+class _RecoveryCheckinDialog extends StatefulWidget {
+  const _RecoveryCheckinDialog({required this.existing});
+  final RecoveryCheckin? existing;
+
+  @override
+  State<_RecoveryCheckinDialog> createState() => _RecoveryCheckinDialogState();
+}
+
+class _RecoveryCheckinDialogState extends State<_RecoveryCheckinDialog> {
+  late int _energy;
+  int? _soreness;
+  int? _stress;
+  late final TextEditingController _sleepController;
+  late final TextEditingController _noteController;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _energy = widget.existing?.recoveryScore ?? 4;
+    _soreness = widget.existing?.sorenessScore;
+    _stress = widget.existing?.stressScore;
+    _sleepController = TextEditingController(
+      text: widget.existing?.sleepHours?.toStringAsFixed(1) ?? '',
+    );
+    _noteController = TextEditingController(text: widget.existing?.note ?? '');
+  }
+
+  @override
+  void dispose() {
+    _sleepController.dispose();
+    _noteController.dispose();
+    super.dispose();
+  }
+
+  Widget _scoreRow({
+    required String label,
+    required int? selected,
+    required ValueChanged<int> onSelect,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: Theme.of(context).textTheme.labelLarge),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (var score = 1; score <= 5; score += 1)
+            SizedBox(
+              width: 48,
+              height: 48,
+              child: ChoiceChip(
+                label: Text(
+                  '$score',
+                  style: const TextStyle(
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                selected: selected == score,
+                onSelected: (_) => setState(() => onSelect(score)),
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(
+      widget.existing == null
+          ? 'Daily recovery check-in'
+          : 'Update today’s check-in',
+    ),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _scoreRow(
+            label: 'Energy / readiness (1 low – 5 high)',
+            selected: _energy,
+            onSelect: (value) => _energy = value,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _sleepController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Sleep hours (optional, 0–24)',
+              hintText: '7.5',
+            ),
+          ),
+          const SizedBox(height: 12),
+          _scoreRow(
+            label: 'Soreness (optional, 1 low – 5 high)',
+            selected: _soreness,
+            onSelect: (value) =>
+                _soreness = _soreness == value ? null : value,
+          ),
+          const SizedBox(height: 12),
+          _scoreRow(
+            label: 'Stress (optional, 1 low – 5 high)',
+            selected: _stress,
+            onSelect: (value) => _stress = _stress == value ? null : value,
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _noteController,
+            maxLength: 500,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Note (optional)'),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      ElevatedButton(
+        onPressed: () {
+          final sleepText = _sleepController.text.trim();
+          double? sleepHours;
+          if (sleepText.isNotEmpty) {
+            sleepHours = double.tryParse(sleepText);
+            if (sleepHours == null || sleepHours < 0 || sleepHours > 24) {
+              setState(
+                () => _error = 'Enter sleep hours between 0 and 24.',
+              );
+              return;
+            }
+          }
+          final today = DateTime.now();
+          Navigator.pop(
+            context,
+            RecoveryCheckin(
+              date: DateTime(today.year, today.month, today.day),
+              recoveryScore: _energy,
+              sleepHours: sleepHours,
+              sorenessScore: _soreness,
+              stressScore: _stress,
+              note: _noteController.text.trim().isEmpty
+                  ? null
+                  : _noteController.text.trim(),
+            ),
+          );
+        },
+        child: const Text('Save check-in'),
+      ),
+    ],
+  );
 }
 
 class _TrainingSummary extends ConsumerWidget {

@@ -74,7 +74,9 @@ class _Blocks extends ConsumerWidget {
               ),
             )
           : Column(
-              children: items.map((block) => _BlockCard(block: block)).toList(),
+              children: items
+                  .map((block) => _BlockCard(block: block, allBlocks: items))
+                  .toList(),
             ),
       loading: () => const LinearProgressIndicator(),
       error: (_, __) => _Retry(
@@ -86,11 +88,18 @@ class _Blocks extends ConsumerWidget {
 }
 
 class _BlockCard extends ConsumerWidget {
-  const _BlockCard({required this.block});
+  const _BlockCard({required this.block, required this.allBlocks});
   final TrainingBlock block;
+  final List<TrainingBlock> allBlocks;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => TransmutePanel(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final linkedBlock = block.replacementBlockId == null
+        ? null
+        : allBlocks
+              .where((item) => item.id == block.replacementBlockId)
+              .firstOrNull;
+    return TransmutePanel(
     padding: const EdgeInsets.all(16),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,6 +138,20 @@ class _BlockCard extends ConsumerWidget {
         if (block.note?.isNotEmpty == true) ...[
           const SizedBox(height: 4),
           Text(block.note!),
+        ],
+        if (block.endedReason?.isNotEmpty == true) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Closed reason: ${block.endedReason}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+        if (linkedBlock != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            'Linked replacement: ${linkedBlock.name}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
         const Divider(height: 22),
           Row(
@@ -180,17 +203,37 @@ class _BlockCard extends ConsumerWidget {
         ],
       ),
     );
+  }
 
   Future<void> _setBlockStatus(
     BuildContext context,
     WidgetRef ref,
     TrainingBlockStatus status,
   ) async {
+    String? endedReason = block.endedReason;
+    String? replacementBlockId = block.replacementBlockId;
+    if (status == TrainingBlockStatus.archived) {
+      final otherBlocks = allBlocks
+          .where((item) => item.id != block.id)
+          .toList();
+      final archiveDetails = await _archiveBlockDialog(
+        context,
+        block,
+        otherBlocks,
+      );
+      if (archiveDetails == null) return;
+      endedReason = archiveDetails.endedReason;
+      replacementBlockId = archiveDetails.replacementBlockId;
+    }
     try {
-      await ref
-          .read(planningRepositoryProvider)
-          .updateBlock(block.id, status: status);
+      await ref.read(planningRepositoryProvider).updateBlock(
+        block.id,
+        status: status,
+        endedReason: endedReason,
+        replacementBlockId: replacementBlockId,
+      );
       ref.invalidate(trainingBlocksProvider);
+      ref.invalidate(arcanaProvider);
     } on AppFailure catch (error) {
       _failure(context, error);
     }
@@ -207,10 +250,138 @@ class _BlockCard extends ConsumerWidget {
           .read(planningRepositoryProvider)
           .updateScheduledSession(session.id, status: status);
       ref.invalidate(trainingBlocksProvider);
+      ref.invalidate(arcanaProvider);
     } on AppFailure catch (error) {
       _failure(context, error);
     }
   }
+}
+
+Future<({String endedReason, String? replacementBlockId})?> _archiveBlockDialog(
+  BuildContext context,
+  TrainingBlock block,
+  List<TrainingBlock> otherBlocks,
+) => showDialog<({String endedReason, String? replacementBlockId})>(
+  context: context,
+  builder: (_) =>
+      _ArchiveBlockDialog(block: block, otherBlocks: otherBlocks),
+);
+
+class _ArchiveBlockDialog extends StatefulWidget {
+  const _ArchiveBlockDialog({required this.block, required this.otherBlocks});
+  final TrainingBlock block;
+  final List<TrainingBlock> otherBlocks;
+
+  @override
+  State<_ArchiveBlockDialog> createState() => _ArchiveBlockDialogState();
+}
+
+class _ArchiveBlockDialogState extends State<_ArchiveBlockDialog> {
+  late final TextEditingController _reasonController;
+  String? _replacementId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reasonController = TextEditingController(
+      text: widget.block.endedReason ?? '',
+    );
+    _replacementId =
+        widget.otherBlocks.any(
+          (item) => item.id == widget.block.replacementBlockId,
+        )
+        ? widget.block.replacementBlockId
+        : null;
+  }
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Archive training block'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Record why you are closing this block. You can also link a replacement block.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reasonController,
+            maxLength: 240,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Reason for closing',
+              hintText: 'e.g. Shifting to a new strength phase',
+            ),
+          ),
+          if (widget.otherBlocks.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String?>(
+              initialValue: _replacementId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Replacement block (optional)',
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('None'),
+                ),
+                ...widget.otherBlocks.map(
+                  (item) => DropdownMenuItem<String?>(
+                    value: item.id,
+                    child: Text(
+                      item.name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+              onChanged: (value) => setState(() => _replacementId = value),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      ElevatedButton(
+        onPressed: () {
+          final reason = _reasonController.text.trim();
+          if (reason.isEmpty) {
+            setState(
+              () => _error = 'Enter a short reason for archiving this block.',
+            );
+            return;
+          }
+          Navigator.pop(context, (
+            endedReason: reason,
+            replacementBlockId: _replacementId,
+          ));
+        },
+        child: const Text('Archive block'),
+      ),
+    ],
+  );
 }
 
 class _Reviews extends ConsumerWidget {
@@ -282,125 +453,185 @@ class _Retry extends StatelessWidget {
 }
 
 Future<void> _block(BuildContext context, WidgetRef ref) async {
-  final name = TextEditingController();
-  final start = TextEditingController(text: _apiDate(DateTime.now()));
-  final end = TextEditingController(
-    text: _apiDate(DateTime.now().add(const Duration(days: 28))),
-  );
-  final target = TextEditingController(text: '3');
-  final note = TextEditingController();
+  final existingBlocks =
+      ref.read(trainingBlocksProvider).asData?.value ?? const <TrainingBlock>[];
   final result = await showDialog<TrainingBlock>(
     context: context,
-    builder: (dialog) {
-      String? error;
-      return StatefulBuilder(
-        builder: (_, setState) => AlertDialog(
-          title: const Text('New training block'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: name,
-                  maxLength: 100,
-                  decoration: const InputDecoration(labelText: 'Block name'),
-                ),
-                TextField(
-                  controller: start,
-                  decoration: const InputDecoration(
-                    labelText: 'Start date (YYYY-MM-DD)',
-                  ),
-                ),
-                TextField(
-                  controller: end,
-                  decoration: const InputDecoration(
-                    labelText: 'End date (YYYY-MM-DD)',
-                  ),
-                ),
-                TextField(
-                  controller: target,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Sessions per week (1–7)',
-                  ),
-                ),
-                TextField(
-                  controller: note,
-                  maxLength: 600,
-                  minLines: 2,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    labelText: 'Primary goal (optional)',
-                  ),
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final startDate = DateTime.tryParse(start.text);
-                final endDate = DateTime.tryParse(end.text);
-                final sessions = int.tryParse(target.text);
-                if (name.text.trim().length < 2 ||
-                    startDate == null ||
-                    endDate == null ||
-                    endDate.isBefore(startDate) ||
-                    sessions == null ||
-                    sessions < 1 ||
-                    sessions > 7) {
-                  setState(
-                    () => error =
-                        'Enter a name, valid inclusive dates, and 1–7 sessions per week.',
-                  );
-                  return;
-                }
-                Navigator.pop(
-                  dialog,
-                  TrainingBlock(
-                    id: 'draft',
-                    name: name.text.trim(),
-                    startDate: startDate,
-                    endDate: endDate,
-                    targetSessionsPerWeek: sessions,
-                    status: TrainingBlockStatus.active,
-                    note: note.text.trim().isEmpty ? null : note.text.trim(),
-                  ),
-                );
-              },
-              child: const Text('Create'),
-            ),
-          ],
-        ),
-      );
-    },
+    builder: (_) => _NewBlockDialog(existingBlocks: existingBlocks),
   );
-  name.dispose();
-  start.dispose();
-  end.dispose();
-  target.dispose();
-  note.dispose();
   if (result == null) return;
   try {
-    await ref.read(planningRepositoryProvider).createBlock(result);
+    final created = await ref
+        .read(planningRepositoryProvider)
+        .createBlock(result);
+    if (result.replacementBlockId != null) {
+      await ref.read(planningRepositoryProvider).updateBlock(
+        created.id,
+        replacementBlockId: result.replacementBlockId,
+      );
+    }
     ref.invalidate(trainingBlocksProvider);
+    ref.invalidate(arcanaProvider);
   } on AppFailure catch (error) {
     _failure(context, error);
   }
+}
+
+class _NewBlockDialog extends StatefulWidget {
+  const _NewBlockDialog({required this.existingBlocks});
+  final List<TrainingBlock> existingBlocks;
+
+  @override
+  State<_NewBlockDialog> createState() => _NewBlockDialogState();
+}
+
+class _NewBlockDialogState extends State<_NewBlockDialog> {
+  final _name = TextEditingController();
+  late final TextEditingController _start;
+  late final TextEditingController _end;
+  final _target = TextEditingController(text: '3');
+  final _note = TextEditingController();
+  String? _replacesBlockId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _start = TextEditingController(text: _apiDate(now));
+    _end = TextEditingController(
+      text: _apiDate(now.add(const Duration(days: 28))),
+    );
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _start.dispose();
+    _end.dispose();
+    _target.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New training block'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _name,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: 'Block name'),
+          ),
+          TextField(
+            controller: _start,
+            decoration: const InputDecoration(
+              labelText: 'Start date (YYYY-MM-DD)',
+            ),
+          ),
+          TextField(
+            controller: _end,
+            decoration: const InputDecoration(
+              labelText: 'End date (YYYY-MM-DD)',
+            ),
+          ),
+          TextField(
+            controller: _target,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Sessions per week (1–7)',
+            ),
+          ),
+          TextField(
+            controller: _note,
+            maxLength: 600,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(
+              labelText: 'Primary goal (optional)',
+            ),
+          ),
+          if (widget.existingBlocks.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String?>(
+              initialValue: _replacesBlockId,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Replaces prior block (optional)',
+              ),
+              items: [
+                const DropdownMenuItem<String?>(
+                  value: null,
+                  child: Text('None'),
+                ),
+                ...widget.existingBlocks.map(
+                  (item) => DropdownMenuItem<String?>(
+                    value: item.id,
+                    child: Text(
+                      '${item.name} (${item.status.name})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ],
+              onChanged: (value) => setState(() => _replacesBlockId = value),
+            ),
+          ],
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      ElevatedButton(
+        onPressed: () {
+          final startDate = DateTime.tryParse(_start.text);
+          final endDate = DateTime.tryParse(_end.text);
+          final sessions = int.tryParse(_target.text);
+          if (_name.text.trim().length < 2 ||
+              startDate == null ||
+              endDate == null ||
+              endDate.isBefore(startDate) ||
+              sessions == null ||
+              sessions < 1 ||
+              sessions > 7) {
+            setState(
+              () => _error =
+                  'Enter a name, valid inclusive dates, and 1–7 sessions per week.',
+            );
+            return;
+          }
+          Navigator.pop(
+            context,
+            TrainingBlock(
+              id: 'draft',
+              name: _name.text.trim(),
+              startDate: startDate,
+              endDate: endDate,
+              targetSessionsPerWeek: sessions,
+              status: TrainingBlockStatus.active,
+              note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+              replacementBlockId: _replacesBlockId,
+            ),
+          );
+        },
+        child: const Text('Create'),
+      ),
+    ],
+  );
 }
 
 Future<void> _schedule(
@@ -517,6 +748,7 @@ Future<void> _schedule(
         .read(planningRepositoryProvider)
         .scheduleSession(block.id, result);
     ref.invalidate(trainingBlocksProvider);
+    ref.invalidate(arcanaProvider);
   } on AppFailure catch (error) {
     _failure(context, error);
   }
@@ -638,6 +870,7 @@ Future<void> _review(BuildContext context, WidgetRef ref) async {
   try {
     await ref.read(planningRepositoryProvider).createReview(result);
     ref.invalidate(weeklyReviewsProvider);
+    ref.invalidate(arcanaProvider);
   } on AppFailure catch (error) {
     _failure(context, error);
   }

@@ -119,6 +119,13 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
               );
             },
           ),
+        const SizedBox(height: 20),
+        Text(
+          'Tarot artwork: Oswald Wirth (1889), Bibliothèque nationale de France via Wikimedia Commons (Public Domain).',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: TransmutePalette.of(context).muted,
+          ),
+        ),
         const SizedBox(height: 32),
       ],
     );
@@ -318,6 +325,15 @@ class _PinnedThread extends StatelessWidget {
                 onTap: card == null ? null : () => onOpen(card),
                 child: Row(
                   children: [
+                    if (card != null) ...[
+                      _ArcanaTarotFrame(
+                        cardId: card.id,
+                        stage: card.stage,
+                        height: 52,
+                        compact: true,
+                      ),
+                      const SizedBox(width: 12),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,59 +387,234 @@ class _ArcanaCard extends StatelessWidget {
         onTap: onTap,
         child: Card(
           clipBehavior: Clip.antiAlias,
-          child: SizedBox(
-            height: 226,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        card.number,
-                        style: Theme.of(context).textTheme.titleLarge,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      card.number,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      const SizedBox(width: 8),
-                      const Spacer(),
-                      Flexible(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: _StageChip(stage: card.stage),
+                    ),
+                    const SizedBox(width: 8),
+                    const Spacer(),
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _StageChip(stage: card.stage),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Center(
+                  child: _ArcanaTarotFrame(
+                    cardId: card.id,
+                    stage: card.stage,
+                    height: 186,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  revealed ? card.name : 'UNREVEALED',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  revealed
+                      ? card.focus
+                      : milestone?.description ??
+                            'Continue the work to discover this card.',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: palette.muted,
+                  ),
+                ),
+                if (milestone != null) ...[
+                  const SizedBox(height: 10),
+                  LinearProgressIndicator(
+                    value: _milestoneProgress(milestone),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${milestone.current} of ${milestone.target} · next: ${_stageLabel(milestone.stage)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ] else if (revealed) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    '${card.stageEvidence.length} confirmed evidence record${card.stageEvidence.length == 1 ? '' : 's'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Architectural tarot frame displaying the full Oswald Wirth (1889) card
+/// artwork with a progressive pixelation veil that clears completely only at
+/// [ArcanaStage.mastered].
+class _ArcanaTarotFrame extends StatelessWidget {
+  const _ArcanaTarotFrame({
+    required this.cardId,
+    required this.stage,
+    required this.height,
+    this.compact = false,
+  });
+
+  final String cardId;
+  final ArcanaStage stage;
+  final double height;
+  final bool compact;
+
+  /// Standard proportion of the 1889 BnF Oswald Wirth scans (~480 × 810).
+  static const double _tarotAspectRatio = 480 / 810;
+
+  static const _assetByCardId = <String, String>{
+    'fool': 'assets/transmute/arcana/fool.jpg',
+    'magician': 'assets/transmute/arcana/magician.jpg',
+    'emperor': 'assets/transmute/arcana/emperor.jpg',
+    'chariot': 'assets/transmute/arcana/chariot.jpg',
+    'strength': 'assets/transmute/arcana/strength.jpg',
+    'hermit': 'assets/transmute/arcana/hermit.jpg',
+    'justice': 'assets/transmute/arcana/justice.jpg',
+    'hanged-man': 'assets/transmute/arcana/hanged-man.jpg',
+    'death': 'assets/transmute/arcana/death.jpg',
+    'temperance': 'assets/transmute/arcana/temperance.jpg',
+    'tower': 'assets/transmute/arcana/tower.jpg',
+    'star': 'assets/transmute/arcana/star.jpg',
+    'sun': 'assets/transmute/arcana/sun.jpg',
+    'judgement': 'assets/transmute/arcana/judgement.jpg',
+    'world': 'assets/transmute/arcana/world.jpg',
+  };
+
+  /// Number of horizontal pixel blocks decoded for each stage.
+  /// Returns `null` at [ArcanaStage.mastered] to render the unpixelated card.
+  static int? pixelColumnsForStage(ArcanaStage stage) => switch (stage) {
+    ArcanaStage.unrevealed => 7,
+    ArcanaStage.revealed => 11,
+    ArcanaStage.refined => 16,
+    ArcanaStage.illuminated => 24,
+    ArcanaStage.mastered => null,
+  };
+
+  static double _veilAlphaForStage(ArcanaStage stage) => switch (stage) {
+    ArcanaStage.unrevealed => 0.42,
+    ArcanaStage.revealed => 0.22,
+    ArcanaStage.refined => 0.12,
+    ArcanaStage.illuminated => 0.05,
+    ArcanaStage.mastered => 0.0,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = TransmutePalette.of(context);
+    final stageColor = _stageColor(context, stage);
+    final isMastered = stage == ArcanaStage.mastered;
+    final assetPath = _assetByCardId[cardId];
+    final pixelColumns = pixelColumnsForStage(stage);
+    final veilAlpha = _veilAlphaForStage(stage);
+    final matPadding = compact ? 2.5 : 5.0;
+
+    final ImageProvider? provider = assetPath == null
+        ? null
+        : (pixelColumns == null
+              ? AssetImage(assetPath)
+              : ResizeImage(
+                  AssetImage(assetPath),
+                  width: pixelColumns,
+                  policy: ResizeImagePolicy.exact,
+                ));
+
+    return SizedBox(
+      height: height,
+      child: AspectRatio(
+        aspectRatio: _tarotAspectRatio,
+        child: Container(
+          padding: EdgeInsets.all(matPadding),
+          decoration: BoxDecoration(
+            color: palette.surface,
+            border: Border.all(
+              color: isMastered ? stageColor : palette.divider,
+              width: isMastered ? 1.5 : 1,
+            ),
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              color: palette.raised,
+              border: Border.all(
+                color: isMastered
+                    ? stageColor.withValues(alpha: 0.6)
+                    : palette.divider.withValues(alpha: 0.8),
+                width: 1,
+              ),
+            ),
+            child: ClipRect(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (provider != null)
+                    Image(
+                      key: ValueKey(
+                        'arcana_art_${compact ? 'pin_' : ''}${cardId}_${stage.name}',
+                      ),
+                      image: provider,
+                      fit: BoxFit.contain,
+                      filterQuality: pixelColumns == null
+                          ? FilterQuality.high
+                          : FilterQuality.none,
+                      errorBuilder: (_, _, _) => Center(
+                        child: Icon(
+                          Icons.auto_awesome_outlined,
+                          size: compact ? 16 : 28,
+                          color: palette.muted,
                         ),
                       ),
-                    ],
-                  ),
-                  const Spacer(),
-                  Text(
-                    revealed ? card.name : 'UNREVEALED',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    revealed
-                        ? card.focus
-                        : milestone?.description ??
-                              'Continue the work to discover this card.',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: palette.muted),
-                  ),
-                  if (milestone != null) ...[
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(
-                      value: _milestoneProgress(milestone),
+                    )
+                  else
+                    Center(
+                      child: Icon(
+                        Icons.auto_awesome_outlined,
+                        size: compact ? 16 : 28,
+                        color: palette.muted,
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${milestone.current} of ${milestone.target} · next: ${_stageLabel(milestone.stage)}',
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
-                  ] else if (revealed) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      '${card.stageEvidence.length} confirmed evidence record${card.stageEvidence.length == 1 ? '' : 's'}',
-                      style: Theme.of(context).textTheme.labelSmall,
+                  if (pixelColumns != null) ...[
+                    if (veilAlpha > 0)
+                      ColoredBox(
+                        color: palette.surface.withValues(alpha: veilAlpha),
+                      ),
+                    CustomPaint(
+                      painter: _PixelGridOverlayPainter(
+                        columns: pixelColumns,
+                        color: palette.surface.withValues(
+                          alpha: stage == ArcanaStage.unrevealed ? 0.24 : 0.14,
+                        ),
+                      ),
                     ),
                   ],
                 ],
@@ -434,6 +625,36 @@ class _ArcanaCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PixelGridOverlayPainter extends CustomPainter {
+  const _PixelGridOverlayPainter({
+    required this.columns,
+    required this.color,
+  });
+
+  final int columns;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (columns <= 0 || size.width <= 0 || size.height <= 0) return;
+    final cell = size.width / columns;
+    if (cell < 3) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 0.75;
+    for (double x = cell; x < size.width; x += cell) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = cell; y < size.height; y += cell) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PixelGridOverlayPainter oldDelegate) =>
+      oldDelegate.columns != columns || oldDelegate.color != color;
 }
 
 class _StageChip extends StatelessWidget {
@@ -486,6 +707,29 @@ class _ArcanaDetailState extends State<_ArcanaDetail> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
+            Center(
+              child: Column(
+                children: [
+                  _ArcanaTarotFrame(
+                    cardId: card.id,
+                    stage: card.stage,
+                    height: 268,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    card.stage == ArcanaStage.mastered
+                        ? 'Oswald Wirth Tarot (1889) · Mastered'
+                        : 'Pixelated until Mastered (${card.stage.index} of 4)',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: TransmutePalette.of(context).muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             _StageChip(stage: card.stage),
             const SizedBox(height: 14),
             if (revealed) ...[

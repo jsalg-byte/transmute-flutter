@@ -69,6 +69,7 @@ flutter:
 
   assets:
     - assets/transmute/
+    - assets/transmute/arcana/
     - assets/reverse_curl.webm
 
   fonts:

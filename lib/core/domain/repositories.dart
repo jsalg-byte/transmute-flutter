@@ -318,6 +318,8 @@ abstract class PlanningRepository {
     String blockId, {
     TrainingBlockStatus? status,
     String? note,
+    String? endedReason,
+    String? replacementBlockId,
   });
   Future<ScheduledBlockSession> scheduleSession(
     String blockId,

@@ -2423,11 +2423,18 @@ class ApiPlanningRepository implements PlanningRepository {
     String blockId, {
     TrainingBlockStatus? status,
     String? note,
+    String? endedReason,
+    String? replacementBlockId,
   }) async {
     final body = await _request(
       () => _dio.patch<Map<String, dynamic>>(
         '/v1/training-blocks/$blockId',
-        data: {'status': ?status?.name, 'note': ?note},
+        data: {
+          'status': ?status?.name,
+          'note': ?note,
+          'endedReason': ?endedReason,
+          'replacementBlockId': ?replacementBlockId,
+        },
       ),
     );
     return _block(body.data!['block'] as Map<String, dynamic>);
@@ -2515,6 +2522,8 @@ TrainingBlock _block(Map<String, dynamic> map) => TrainingBlock(
   targetSessionsPerWeek: map['weekly_target'] as int,
   status: TrainingBlockStatus.values.byName(map['status'] as String),
   note: map['primary_goal'] as String?,
+  endedReason: map['ended_reason'] as String?,
+  replacementBlockId: map['replacement_block_id'] as String?,
   sessions: ((map['sessions'] as List<dynamic>?) ?? const [])
       .map((item) => _scheduledSession(item as Map<String, dynamic>))
       .toList(),
