@@ -262,12 +262,18 @@ abstract class FriendsRepository {
   Future<SocialPrivacyPreferences> updateSocialPreferences({
     bool? socialActivityOptIn,
     bool? leagueOptIn,
+    bool? arcanaThreadOptIn,
   });
   Future<FriendInvitation> createInvitation();
   Future<ResolvedFriendInvitation> resolveInvitation(String token);
   Future<void> revokeInvitation(String token);
   Future<LeaderboardResponse> getFriendsLeaderboard({String? period});
   Future<LeagueResponse> getLeagueStandings({String? period});
+  Future<FriendProfile> getFriendProfile(String userId);
+  Future<SessionKudosSummary> toggleSessionKudos(
+    String sessionId,
+    KudosKind kind,
+  );
 }
 
 abstract class PreferencesRepository {

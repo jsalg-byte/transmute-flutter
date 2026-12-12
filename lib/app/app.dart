@@ -22,6 +22,8 @@ import '../features/planning/presentation/planning_screen.dart';
 import '../features/progress/presentation/progress_screen.dart';
 import '../features/ranks/presentation/ranks_screens.dart';
 import '../features/ranks/presentation/rank_overview_screens.dart';
+import '../features/social/presentation/friend_invite_screen.dart';
+import '../features/social/presentation/friend_profile_screen.dart';
 import '../features/social/presentation/social_hub_screen.dart';
 import '../features/social/presentation/leaderboards_screen.dart';
 import '../features/workout_history/presentation/history_screens.dart';
@@ -147,6 +149,18 @@ class _TransmuteAppState extends ConsumerState<TransmuteApp> {
             GoRoute(
               path: 'leaderboards',
               builder: (_, _) => const LeaderboardsScreen(),
+            ),
+            GoRoute(
+              path: 'profile/:userId',
+              builder: (_, state) => FriendProfileScreen(
+                userId: state.pathParameters['userId']!,
+              ),
+            ),
+            GoRoute(
+              path: 'invite/:token',
+              builder: (_, state) => FriendInviteScreen(
+                token: state.pathParameters['token']!,
+              ),
             ),
             GoRoute(
               path: 'sessions/:sessionId',

@@ -350,7 +350,9 @@ class MockStore {
   SocialPrivacyPreferences socialPreferences = const SocialPrivacyPreferences(
     socialActivityOptIn: false,
     leagueOptIn: false,
+    arcanaThreadOptIn: true,
   );
+  final Map<String, Set<KudosKind>> sessionKudos = {};
   final List<FriendInvitation> invitations = [];
   final List<RoutineShare> routineShares = [];
   final List<Recipe> recipes = [
@@ -1390,6 +1392,7 @@ class MockFriendsRepository implements FriendsRepository {
       routineName: activity.routineName,
       dayName: activity.dayName,
       weightUnit: WeightUnit.lb,
+      kudos: _kudosSummary(activity.id),
       sets: const [
         SharedWorkoutSet(
           id: 'shared-bench-1',
@@ -1546,7 +1549,24 @@ class MockFriendsRepository implements FriendsRepository {
     if (!_store.socialPreferences.socialActivityOptIn) {
       return const PaginatedFriendActivity(activity: []);
     }
-    return PaginatedFriendActivity(activity: _store.friendActivity);
+    return PaginatedFriendActivity(
+      activity: _store.friendActivity
+          .map(
+            (item) => FriendActivity(
+              id: item.id,
+              userId: item.userId,
+              username: item.username,
+              name: item.name,
+              startedAt: item.startedAt,
+              status: item.status,
+              routineName: item.routineName,
+              dayName: item.dayName,
+              setCount: item.setCount,
+              kudos: _kudosSummary(item.id),
+            ),
+          )
+          .toList(),
+    );
   }
 
   @override
@@ -1556,10 +1576,12 @@ class MockFriendsRepository implements FriendsRepository {
   Future<SocialPrivacyPreferences> updateSocialPreferences({
     bool? socialActivityOptIn,
     bool? leagueOptIn,
+    bool? arcanaThreadOptIn,
   }) async {
     _store.socialPreferences = SocialPrivacyPreferences(
       socialActivityOptIn: socialActivityOptIn ?? _store.socialPreferences.socialActivityOptIn,
       leagueOptIn: leagueOptIn ?? _store.socialPreferences.leagueOptIn,
+      arcanaThreadOptIn: arcanaThreadOptIn ?? _store.socialPreferences.arcanaThreadOptIn,
     );
     return _store.socialPreferences;
   }
@@ -1670,6 +1692,102 @@ class MockFriendsRepository implements FriendsRepository {
       isOptedIn: _store.socialPreferences.leagueOptIn,
       entries: entries,
       currentUserEntry: entries.first,
+    );
+  }
+
+  @override
+  Future<FriendProfile> getFriendProfile(String userId) async {
+    final allFriends = [..._store.incomingFriends, ..._store.outgoingFriends];
+    final match = allFriends
+        .where((f) => f.userId == userId && f.status == 'accepted')
+        .firstOrNull;
+    if (match == null && userId != 'current-user') {
+      throw const AppFailure('friend_not_found', 'Friend profile not found.');
+    }
+    final recent = _store.friendActivity
+        .where((item) => item.userId == userId)
+        .map(
+          (item) => FriendActivity(
+            id: item.id,
+            userId: item.userId,
+            username: item.username,
+            name: item.name,
+            startedAt: item.startedAt,
+            status: item.status,
+            routineName: item.routineName,
+            dayName: item.dayName,
+            setCount: item.setCount,
+            kudos: _kudosSummary(item.id),
+          ),
+        )
+        .toList();
+    return FriendProfile(
+      userId: match?.userId ?? userId,
+      username: match?.username ?? 'transmuter',
+      name: match?.name ?? 'Lead Alchemist',
+      rankTier: 'Iron',
+      monthlyXp: 320,
+      monthlyQualifiedSessions: 2,
+      arcanaThreadOptIn: _store.socialPreferences.arcanaThreadOptIn,
+      arcanaSummary: _store.socialPreferences.arcanaThreadOptIn
+          ? const FriendArcanaSummary(
+              revealedCount: 4,
+              masteredCount: 1,
+              totalCount: 15,
+            )
+          : null,
+      arcanaThread: _store.socialPreferences.arcanaThreadOptIn
+          ? const [
+              FriendArcanaThreadCard(
+                slot: ArcanaSlot.past,
+                cardId: 'fool',
+                number: '0',
+                name: 'The Fool',
+                stage: ArcanaStage.mastered,
+              ),
+              FriendArcanaThreadCard(
+                slot: ArcanaSlot.present,
+                cardId: 'chariot',
+                number: 'VII',
+                name: 'The Chariot',
+                stage: ArcanaStage.refined,
+              ),
+              FriendArcanaThreadCard(
+                slot: ArcanaSlot.becoming,
+                cardId: 'strength',
+                number: 'VIII',
+                name: 'Strength',
+                stage: ArcanaStage.illuminated,
+              ),
+            ]
+          : const [],
+      recentActivity: recent,
+    );
+  }
+
+  @override
+  Future<SessionKudosSummary> toggleSessionKudos(
+    String sessionId,
+    KudosKind kind,
+  ) async {
+    final set = _store.sessionKudos.putIfAbsent(sessionId, () => <KudosKind>{});
+    if (!set.add(kind)) {
+      set.remove(kind);
+    }
+    return _kudosSummary(sessionId);
+  }
+
+  SessionKudosSummary _kudosSummary(String sessionId) {
+    final viewer = _store.sessionKudos[sessionId] ?? const <KudosKind>{};
+    final counts = <KudosKind, int>{
+      for (final kind in KudosKind.values)
+        kind: (kind == KudosKind.respect ? 1 : 0) + (viewer.contains(kind) ? 1 : 0),
+    };
+    return SessionKudosSummary(
+      sessionId: sessionId,
+      counts: counts,
+      viewerKinds: viewer.toList(),
+      total: counts.values.fold<int>(0, (sum, value) => sum + value),
     );
   }
 }

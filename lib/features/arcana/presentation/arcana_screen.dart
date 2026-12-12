@@ -9,6 +9,7 @@ import '../../../shared/design_system/design_system.dart';
 import '../../../shared/theme/transmute_palette.dart';
 import '../../../shared/widgets/app_shell.dart';
 import 'arcana_pixelator.dart';
+import 'arcana_share_card.dart';
 
 class ArcanaScreen extends ConsumerStatefulWidget {
   const ArcanaScreen({super.key});
@@ -67,10 +68,35 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
           ruleVersion: data.ruleVersion,
         ),
         const SizedBox(height: 22),
-        const _SectionHeading(
-          title: 'Current thread',
-          supporting:
-              'Pin up to three revealed cards to keep their evidence anchored.',
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Expanded(
+              child: _SectionHeading(
+                title: 'Current thread',
+                supporting:
+                    'Pin up to three revealed cards to keep their evidence anchored.',
+              ),
+            ),
+            const SizedBox(width: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                final user = ref.read(authControllerProvider).user;
+                final ownerLabel = user == null
+                    ? null
+                    : (user.displayName?.isNotEmpty == true
+                          ? '${user.displayName} · @${user.username}'
+                          : '@${user.username}');
+                showArcanaThreadShareDialog(
+                  context,
+                  data: data,
+                  ownerLabel: ownerLabel,
+                );
+              },
+              icon: const Icon(Icons.ios_share_outlined, size: 17),
+              label: const Text('Share thread'),
+            ),
+          ],
         ),
         const SizedBox(height: 10),
         _PinnedThread(

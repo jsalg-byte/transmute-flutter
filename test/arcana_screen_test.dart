@@ -97,6 +97,8 @@ void main() {
     expect(find.text('1 of 15 revealed'), findsOneWidget);
     final cardFinder = find.bySemanticsLabel('0 The Fool, Revealed');
     await tester.scrollUntilVisible(cardFinder, 300);
+    await tester.ensureVisible(cardFinder);
+    await tester.pumpAndSettle();
     expect(cardFinder, findsOneWidget);
 
     await tester.tap(cardFinder);

@@ -76,6 +76,36 @@ class FriendRequest {
   final String? name;
 }
 
+enum KudosKind { respect, pr, consistency }
+
+class SessionKudosSummary {
+  const SessionKudosSummary({
+    required this.sessionId,
+    required this.counts,
+    required this.viewerKinds,
+    required this.total,
+  });
+
+  factory SessionKudosSummary.empty(String sessionId) => SessionKudosSummary(
+    sessionId: sessionId,
+    counts: const {
+      KudosKind.respect: 0,
+      KudosKind.pr: 0,
+      KudosKind.consistency: 0,
+    },
+    viewerKinds: const [],
+    total: 0,
+  );
+
+  final String sessionId;
+  final Map<KudosKind, int> counts;
+  final List<KudosKind> viewerKinds;
+  final int total;
+
+  int countFor(KudosKind kind) => counts[kind] ?? 0;
+  bool hasViewer(KudosKind kind) => viewerKinds.contains(kind);
+}
+
 class FriendActivity {
   const FriendActivity({
     required this.id,
@@ -87,6 +117,7 @@ class FriendActivity {
     this.name,
     this.routineName,
     this.dayName,
+    this.kudos,
   });
   final String id;
   final String userId;
@@ -97,6 +128,61 @@ class FriendActivity {
   final String? routineName;
   final String? dayName;
   final int setCount;
+  final SessionKudosSummary? kudos;
+}
+
+class FriendArcanaThreadCard {
+  const FriendArcanaThreadCard({
+    required this.slot,
+    required this.cardId,
+    required this.number,
+    required this.name,
+    required this.stage,
+  });
+
+  final ArcanaSlot slot;
+  final String cardId;
+  final String number;
+  final String name;
+  final ArcanaStage stage;
+}
+
+class FriendArcanaSummary {
+  const FriendArcanaSummary({
+    required this.revealedCount,
+    required this.masteredCount,
+    required this.totalCount,
+  });
+
+  final int revealedCount;
+  final int masteredCount;
+  final int totalCount;
+}
+
+class FriendProfile {
+  const FriendProfile({
+    required this.userId,
+    required this.username,
+    this.name,
+    this.rankTier,
+    required this.monthlyXp,
+    required this.monthlyQualifiedSessions,
+    required this.arcanaThreadOptIn,
+    this.arcanaSummary,
+    required this.arcanaThread,
+    required this.recentActivity,
+  });
+
+  final String userId;
+  final String username;
+  final String? name;
+  final String? rankTier;
+  final int monthlyXp;
+  final int monthlyQualifiedSessions;
+  final bool arcanaThreadOptIn;
+  final FriendArcanaSummary? arcanaSummary;
+  final List<FriendArcanaThreadCard> arcanaThread;
+  final List<FriendActivity> recentActivity;
 }
 
 class PaginatedFriendActivity {
@@ -112,9 +198,11 @@ class SocialPrivacyPreferences {
   const SocialPrivacyPreferences({
     required this.socialActivityOptIn,
     required this.leagueOptIn,
+    this.arcanaThreadOptIn = true,
   });
   final bool socialActivityOptIn;
   final bool leagueOptIn;
+  final bool arcanaThreadOptIn;
 }
 
 class FriendInvitation {
@@ -256,6 +344,7 @@ class SharedWorkoutSession {
     this.endedAt,
     this.routineName,
     this.dayName,
+    this.kudos,
   });
   final String ownerId;
   final String ownerUsername;
@@ -268,6 +357,7 @@ class SharedWorkoutSession {
   final String? dayName;
   final WeightUnit weightUnit;
   final List<SharedWorkoutSet> sets;
+  final SessionKudosSummary? kudos;
 }
 
 enum SessionStatus { active, completed, discarded }

@@ -297,6 +297,10 @@ final leagueStandingsProvider =
       (ref, period) =>
           ref.watch(friendsRepositoryProvider).getLeagueStandings(period: period),
     );
+final friendProfileProvider = FutureProvider.family<FriendProfile, String>(
+  (ref, userId) =>
+      ref.watch(friendsRepositoryProvider).getFriendProfile(userId),
+);
 final preferencesRepositoryProvider = Provider<PreferencesRepository>(
   (ref) => ref.watch(repositoryModeProvider) == RepositoryMode.mock
       ? MockPreferencesRepository(ref.watch(mockStoreProvider))

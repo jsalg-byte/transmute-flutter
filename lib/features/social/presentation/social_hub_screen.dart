@@ -6,7 +6,9 @@ import 'package:go_router/go_router.dart';
 import '../../../core/domain/models.dart';
 import '../../../core/providers.dart';
 import '../../../shared/design_system/design_system.dart';
+import '../../../shared/theme/transmute_palette.dart';
 import '../../../shared/widgets/app_shell.dart';
+import 'kudos_bar.dart';
 
 class SocialHubScreen extends ConsumerStatefulWidget {
   const SocialHubScreen({super.key});
@@ -141,7 +143,7 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Friends Content (Incoming, Friends List or Honest Empty State)
+          // Friends Content (Incoming, Friends List, Sent Requests, Activity Feed)
           friendsAsync.when(
             loading: () => const Center(child: Padding(
               padding: EdgeInsets.all(32),
@@ -155,6 +157,9 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
             ),
             data: (record) => _buildFriendsContent(record),
           ),
+          const SizedBox(height: 24),
+          _buildActivityFeedSection(),
+          const SizedBox(height: 28),
         ],
       ),
     );
@@ -163,6 +168,8 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
   Widget _buildFriendsContent(FriendsRecord record) {
     final query = _searchController.text.trim().toLowerCase();
     final incoming = record.incoming.where((r) => r.status == 'pending').toList();
+    final outgoingPending =
+        record.outgoing.where((r) => r.status == 'pending').toList();
     final accepted = [
       ...record.incoming,
       ...record.outgoing,
@@ -233,53 +240,242 @@ class _SocialHubScreenState extends ConsumerState<SocialHubScreen> {
           ...accepted.map((friend) => Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: TransmutePanel(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    child: Text(
-                      (friend.name?.isNotEmpty == true ? friend.name![0] : friend.username[0]).toUpperCase(),
-                    ),
+              padding: EdgeInsets.zero,
+              child: InkWell(
+                onTap: () => context.go('/friends/profile/${friend.userId}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
+                  child: Row(
+                    children: [
+                      CircleAvatar(
+                        child: Text(
+                          (friend.name?.isNotEmpty == true
+                                  ? friend.name![0]
+                                  : friend.username[0])
+                              .toUpperCase(),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              friend.name ?? friend.username,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            Text(
+                              '@${friend.username} · View Arcana & workouts',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Icon(Icons.chevron_right, size: 20),
+                      PopupMenuButton<String>(
+                        icon: const Icon(Icons.more_vert),
+                        onSelected: (value) {
+                          if (value == 'profile') {
+                            context.go('/friends/profile/${friend.userId}');
+                          } else if (value == 'remove') {
+                            _confirmRemoveFriend(friend);
+                          }
+                        },
+                        itemBuilder: (context) => [
+                          const PopupMenuItem(
+                            value: 'profile',
+                            child: Text('View partner profile'),
+                          ),
+                          const PopupMenuItem(
+                            value: 'remove',
+                            child: Text(
+                              'Remove friend',
+                              style: TextStyle(color: Colors.redAccent),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          )),
+        if (outgoingPending.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _sectionTitle('Sent Requests (${outgoingPending.length})'),
+          const SizedBox(height: 8),
+          ...outgoingPending.map(
+            (req) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: TransmutePanel(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      child: Text(
+                        (req.name?.isNotEmpty == true
+                                ? req.name![0]
+                                : req.username[0])
+                            .toUpperCase(),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            req.name ?? req.username,
+                            style: Theme.of(context).textTheme.titleSmall
+                                ?.copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            '@${req.username} · Pending',
+                            style: TextStyle(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildActivityFeedSection() {
+    final feedAsync = ref.watch(socialActivityFeedProvider);
+    final palette = TransmutePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Friends’ Activity Feed'),
+        const SizedBox(height: 8),
+        feedAsync.when(
+          loading: () => const LinearProgressIndicator(),
+          error: (_, _) => TransmutePanel(
+            padding: const EdgeInsets.all(14),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Activity feed unavailable.')),
+                TextButton(
+                  onPressed: () => ref.invalidate(socialActivityFeedProvider),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+          data: (feed) {
+            if (feed.activity.isEmpty) {
+              return TransmutePanel(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  'Completed workouts from accepted training partners appear here.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: palette.muted),
+                ),
+              );
+            }
+            return Column(
+              children: [
+                for (final item in feed.activity.take(12)) ...[
+                  TransmutePanel(
+                    padding: const EdgeInsets.all(14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          friend.name ?? friend.username,
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                            fontWeight: FontWeight.w600,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                onTap: () => context.go(
+                                  '/friends/profile/${item.userId}',
+                                ),
+                                child: Text(
+                                  '${item.name ?? item.username} · @${item.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleSmall
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${item.startedAt.month}/${item.startedAt.day}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: palette.muted,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        InkWell(
+                          onTap: () =>
+                              context.go('/friends/sessions/${item.id}'),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${item.routineName ?? 'Workout'} · ${item.dayName ?? 'Session'} · ${item.setCount} sets',
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: palette.muted,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right,
+                                size: 18,
+                                color: palette.muted,
+                              ),
+                            ],
                           ),
                         ),
-                        Text(
-                          '@${friend.username}',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            fontSize: 13,
-                          ),
+                        const SizedBox(height: 10),
+                        SessionKudosBar(
+                          sessionId: item.id,
+                          initialKudos: item.kudos,
                         ),
                       ],
                     ),
                   ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert),
-                    onSelected: (value) {
-                      if (value == 'remove') {
-                        _confirmRemoveFriend(friend);
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(
-                        value: 'remove',
-                        child: Text('Remove friend', style: TextStyle(color: Colors.redAccent)),
-                      ),
-                    ],
-                  ),
+                  const SizedBox(height: 8),
                 ],
-              ),
-            ),
-          )),
+              ],
+            );
+          },
+        ),
       ],
     );
   }
@@ -461,6 +657,7 @@ class _SocialPrivacyModal extends ConsumerStatefulWidget {
 class _SocialPrivacyModalState extends ConsumerState<_SocialPrivacyModal> {
   bool? _socialActivityOptIn;
   bool? _leagueOptIn;
+  bool? _arcanaThreadOptIn;
   bool _saving = false;
 
   @override
@@ -481,58 +678,75 @@ class _SocialPrivacyModalState extends ConsumerState<_SocialPrivacyModal> {
         data: (prefs) {
           final currentSocial = _socialActivityOptIn ?? prefs.socialActivityOptIn;
           final currentLeague = _leagueOptIn ?? prefs.leagueOptIn;
+          final currentArcana = _arcanaThreadOptIn ?? prefs.arcanaThreadOptIn;
 
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Social & Privacy Controls',
-                style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Manage your visibility among accepted friends and competitive leagues.',
-                style: TextStyle(fontSize: 13),
-              ),
-              const Divider(height: 24),
-
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Share Activity with Friends'),
-                subtitle: const Text(
-                  'Allow accepted friends to see your completed workouts and your name on the monthly friends leaderboard.',
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Social & Privacy Controls',
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
                 ),
-                value: currentSocial,
-                onChanged: _saving ? null : (val) => setState(() => _socialActivityOptIn = val),
-              ),
-              const SizedBox(height: 12),
-
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Opt into Competitive Leagues'),
-                subtitle: const Text(
-                  'Participate in verified strength tier leagues once you have completed placement (10 ranked exercises across 5 muscle groups).',
+                const SizedBox(height: 4),
+                const Text(
+                  'Manage your visibility among accepted friends and competitive leagues.',
+                  style: TextStyle(fontSize: 13),
                 ),
-                value: currentLeague,
-                onChanged: _saving ? null : (val) => setState(() => _leagueOptIn = val),
-              ),
-              const SizedBox(height: 20),
+                const Divider(height: 18),
 
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _saving ? null : () => _save(prefs),
-                  child: _saving
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('Save Privacy Preferences'),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Share Activity with Friends'),
+                  subtitle: const Text(
+                    'Show completed workouts and monthly friends leaderboard standings.',
+                  ),
+                  value: currentSocial,
+                  onChanged: _saving ? null : (val) => setState(() => _socialActivityOptIn = val),
                 ),
-              ),
-            ],
+                const SizedBox(height: 6),
+
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Share Arcana Thread with Friends'),
+                  subtitle: const Text(
+                    'Display your pinned Past, Present, and Becoming cards on your Partner Profile.',
+                  ),
+                  value: currentArcana,
+                  onChanged: _saving ? null : (val) => setState(() => _arcanaThreadOptIn = val),
+                ),
+                const SizedBox(height: 6),
+
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text('Opt into Competitive Leagues'),
+                  subtitle: const Text(
+                    'Join verified strength tier leagues once placement is complete.',
+                  ),
+                  value: currentLeague,
+                  onChanged: _saving ? null : (val) => setState(() => _leagueOptIn = val),
+                ),
+                const SizedBox(height: 16),
+
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _saving ? null : () => _save(prefs),
+                    child: _saving
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text('Save Privacy Preferences'),
+                  ),
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -545,6 +759,7 @@ class _SocialPrivacyModalState extends ConsumerState<_SocialPrivacyModal> {
       await ref.read(friendsRepositoryProvider).updateSocialPreferences(
         socialActivityOptIn: _socialActivityOptIn,
         leagueOptIn: _leagueOptIn,
+        arcanaThreadOptIn: _arcanaThreadOptIn,
       );
       ref.invalidate(socialPreferencesProvider);
       ref.invalidate(socialActivityFeedProvider);

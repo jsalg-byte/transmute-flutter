@@ -8,6 +8,7 @@ import '../../../core/providers.dart';
 import '../../../shared/design_system/design_system.dart';
 import '../../../shared/theme/transmute_palette.dart';
 import '../../../shared/widgets/app_shell.dart';
+import '../../social/presentation/kudos_bar.dart';
 
 class FriendsScreen extends ConsumerStatefulWidget {
   const FriendsScreen({super.key});
@@ -739,8 +740,23 @@ class SharedSessionScreen extends ConsumerWidget {
                 style: Theme.of(context).textTheme.displaySmall,
               ),
               const SizedBox(height: 8),
-              Text(
-                'Logged by ${session.ownerName ?? session.ownerUsername} · ${_date(session.startedAt)}',
+              InkWell(
+                onTap: () => context.go('/friends/profile/${session.ownerId}'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Logged by ${session.ownerName ?? session.ownerUsername} · ${_date(session.startedAt)}',
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.open_in_new, size: 15),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 16),
               Card(
@@ -750,6 +766,11 @@ class SharedSessionScreen extends ConsumerWidget {
                     '${session.sets.length} ${session.sets.length == 1 ? 'set' : 'sets'} recorded',
                   ),
                 ),
+              ),
+              const SizedBox(height: 12),
+              SessionKudosBar(
+                sessionId: session.sessionId,
+                initialKudos: session.kudos,
               ),
               const SizedBox(height: 20),
               const Text(

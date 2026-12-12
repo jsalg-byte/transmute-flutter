@@ -2070,6 +2070,7 @@ class ApiFriendsRepository implements FriendsRepository {
     return SocialPrivacyPreferences(
       socialActivityOptIn: data['socialActivityOptIn'] as bool? ?? true,
       leagueOptIn: data['leagueOptIn'] as bool? ?? false,
+      arcanaThreadOptIn: data['arcanaThreadOptIn'] as bool? ?? true,
     );
   }
 
@@ -2077,10 +2078,12 @@ class ApiFriendsRepository implements FriendsRepository {
   Future<SocialPrivacyPreferences> updateSocialPreferences({
     bool? socialActivityOptIn,
     bool? leagueOptIn,
+    bool? arcanaThreadOptIn,
   }) async {
     final payload = <String, dynamic>{};
     if (socialActivityOptIn != null) payload['socialActivityOptIn'] = socialActivityOptIn;
     if (leagueOptIn != null) payload['leagueOptIn'] = leagueOptIn;
+    if (arcanaThreadOptIn != null) payload['arcanaThreadOptIn'] = arcanaThreadOptIn;
     final body = await _request(
       () => _dio.patch<Map<String, dynamic>>(
         '/v1/social/preferences',
@@ -2091,6 +2094,7 @@ class ApiFriendsRepository implements FriendsRepository {
     return SocialPrivacyPreferences(
       socialActivityOptIn: data['socialActivityOptIn'] as bool? ?? true,
       leagueOptIn: data['leagueOptIn'] as bool? ?? false,
+      arcanaThreadOptIn: data['arcanaThreadOptIn'] as bool? ?? true,
     );
   }
 
@@ -2177,6 +2181,28 @@ class ApiFriendsRepository implements FriendsRepository {
       entries: entries,
       currentUserEntry: currentEntry,
     );
+  }
+
+  @override
+  Future<FriendProfile> getFriendProfile(String userId) async {
+    final body = await _request(
+      () => _dio.get<Map<String, dynamic>>('/v1/friends/$userId/profile'),
+    );
+    return _friendProfile(body.data!);
+  }
+
+  @override
+  Future<SessionKudosSummary> toggleSessionKudos(
+    String sessionId,
+    KudosKind kind,
+  ) async {
+    final body = await _request(
+      () => _dio.post<Map<String, dynamic>>(
+        '/v1/sessions/$sessionId/kudos',
+        data: {'kind': kind.name},
+      ),
+    );
+    return _sessionKudos(body.data!, fallbackSessionId: sessionId);
   }
 }
 
@@ -3016,6 +3042,12 @@ SharedWorkoutSession _sharedWorkoutSession(Map<String, dynamic> map) {
     sets: (map['sets'] as List<dynamic>)
         .map((item) => _sharedWorkoutSet(item as Map<String, dynamic>))
         .toList(),
+    kudos: map['kudos'] is Map<String, dynamic>
+        ? _sessionKudos(
+            map['kudos'] as Map<String, dynamic>,
+            fallbackSessionId: session['id'] as String,
+          )
+        : null,
   );
 }
 
@@ -3084,7 +3116,81 @@ FriendActivity _friendActivity(Map<String, dynamic> map) => FriendActivity(
   routineName: map['routineName'] as String?,
   dayName: map['dayName'] as String?,
   setCount: map['setCount'] as int,
+  kudos: map['kudos'] is Map<String, dynamic>
+      ? _sessionKudos(
+          map['kudos'] as Map<String, dynamic>,
+          fallbackSessionId: map['id'] as String,
+        )
+      : null,
 );
+
+SessionKudosSummary _sessionKudos(
+  Map<String, dynamic> map, {
+  required String fallbackSessionId,
+}) {
+  final rawCounts = (map['counts'] as Map?) ?? const {};
+  final counts = <KudosKind, int>{
+    for (final kind in KudosKind.values)
+      kind: (rawCounts[kind.name] as num?)?.toInt() ?? 0,
+  };
+  final rawViewer = (map['viewerKinds'] as List?) ?? const [];
+  final viewerKinds = <KudosKind>[
+    for (final item in rawViewer)
+      for (final kind in KudosKind.values)
+        if (kind.name == item.toString()) kind,
+  ];
+  return SessionKudosSummary(
+    sessionId: map['sessionId'] as String? ?? fallbackSessionId,
+    counts: counts,
+    viewerKinds: viewerKinds,
+    total: (map['total'] as num?)?.toInt() ??
+        counts.values.fold<int>(0, (sum, value) => sum + value),
+  );
+}
+
+FriendProfile _friendProfile(Map<String, dynamic> map) {
+  final user = map['user'] as Map<String, dynamic>;
+  final rawSummary = map['arcanaSummary'] as Map<String, dynamic>?;
+  final rawThread = (map['arcanaThread'] as List<dynamic>?) ?? const [];
+  final rawRecent = (map['recentActivity'] as List<dynamic>?) ?? const [];
+  return FriendProfile(
+    userId: user['id'] as String,
+    username: user['username'] as String,
+    name: user['name'] as String?,
+    rankTier: map['rankTier'] as String?,
+    monthlyXp: (map['monthlyXp'] as num?)?.toInt() ?? 0,
+    monthlyQualifiedSessions:
+        (map['monthlyQualifiedSessions'] as num?)?.toInt() ?? 0,
+    arcanaThreadOptIn: map['arcanaThreadOptIn'] as bool? ?? true,
+    arcanaSummary: rawSummary == null
+        ? null
+        : FriendArcanaSummary(
+            revealedCount: (rawSummary['revealedCount'] as num?)?.toInt() ?? 0,
+            masteredCount: (rawSummary['masteredCount'] as num?)?.toInt() ?? 0,
+            totalCount: (rawSummary['totalCount'] as num?)?.toInt() ?? 15,
+          ),
+    arcanaThread: [
+      for (final item in rawThread.whereType<Map<String, dynamic>>())
+        FriendArcanaThreadCard(
+          slot: ArcanaSlot.values.firstWhere(
+            (slot) => slot.name == item['slot'],
+            orElse: () => ArcanaSlot.present,
+          ),
+          cardId: item['cardId'] as String,
+          number: item['number'] as String,
+          name: item['name'] as String,
+          stage: ArcanaStage.values.firstWhere(
+            (stage) => stage.name == item['stage'],
+            orElse: () => ArcanaStage.revealed,
+          ),
+        ),
+    ],
+    recentActivity: rawRecent
+        .whereType<Map<String, dynamic>>()
+        .map(_friendActivity)
+        .toList(),
+  );
+}
 
 LeaderboardEntry _leaderboardEntry(Map<String, dynamic> map) => LeaderboardEntry(
   rank: map['rank'] as int,
