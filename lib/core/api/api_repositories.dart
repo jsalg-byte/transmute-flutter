@@ -2961,16 +2961,21 @@ Food _barcodeFood(Map<String, dynamic> map) => Food(
   servingSizeUnit: _servingUnit(map['servingSizeUnit']),
   servingSizeText: map['servingSizeText'] as String?,
 );
-ArcanaData mapArcanaResponse(Map<String, dynamic> map) => ArcanaData(
-  ruleVersion: map['ruleVersion'] as int,
-  cards: (map['cards'] as List<dynamic>)
-      .map((item) => _arcanaCard(item as Map<String, dynamic>))
-      .toList(),
-  pins: {
-    for (final slot in ArcanaSlot.values)
-      slot: (map['pins'] as Map<String, dynamic>)[slot.name] as String?,
-  },
-);
+ArcanaData mapArcanaResponse(Map<String, dynamic> map) {
+  final rawPins = map['pins'] is Map
+      ? (map['pins'] as Map).cast<String, dynamic>()
+      : const <String, dynamic>{};
+  return ArcanaData(
+    ruleVersion: (map['ruleVersion'] as num?)?.toInt() ?? 1,
+    cards: ((map['cards'] as List<dynamic>?) ?? const [])
+        .whereType<Map>()
+        .map((item) => _arcanaCard(item.cast<String, dynamic>()))
+        .toList(),
+    pins: {
+      for (final slot in ArcanaSlot.values) slot: rawPins[slot.name] as String?,
+    },
+  );
+}
 
 FriendsRecord _friends(Map<String, dynamic> map) => FriendsRecord(
   incoming: ((map['incoming'] as List<dynamic>?) ?? const [])
@@ -3132,82 +3137,136 @@ Map<String, dynamic> _themePreferenceBody(ThemePreference preference) => {
   'mode': preference.brightness == PreferenceBrightness.dark ? 'dark' : 'light',
 };
 ArcanaCard _arcanaCard(Map<String, dynamic> map) {
+  final stage = _arcanaStageOrNull(map['stage']) ?? ArcanaStage.unrevealed;
+  final stageEvidence = _arcanaEvidenceByStage(map['stageEvidence']);
+  final rawEarnedAt = map['earnedAt'];
+  final parsedEarnedAt = rawEarnedAt is String
+      ? DateTime.tryParse(rawEarnedAt)
+      : null;
   return ArcanaCard(
     id: map['id'] as String,
     number: map['number'] as String,
     name: map['name'] as String,
     focus: map['focus'] as String,
-    source: map['source'] as String,
-    stage: ArcanaStage.values.byName(map['stage'] as String),
-    earnedAt: map['earnedAt'] == null
-        ? null
-        : DateTime.parse(map['earnedAt'] as String),
-    stageEvidence: _arcanaEvidenceByStage(map['stageEvidence']),
-    nextMilestone: map['nextMilestone'] == null
-        ? null
-        : _arcanaMilestone(map['nextMilestone'] as Map<String, dynamic>),
+    source: map['source'] as String? ?? 'original-geometric',
+    stage: stage,
+    earnedAt: parsedEarnedAt ?? stageEvidence[stage]?.earnedAt,
+    stageEvidence: stageEvidence,
+    nextMilestone: map['nextMilestone'] is Map
+        ? _arcanaMilestone(
+            (map['nextMilestone'] as Map).cast<String, dynamic>(),
+          )
+        : null,
   );
 }
 
-/// Normalizes the actual Arcana response while preserving its one canonical
-/// model. Older persisted `user_arcana_states` rows can contain a JSON-encoded
-/// stage map inside one stage entry; the API currently returns that exact
-/// shape. We unwrap only valid Arcana stage keys, then map the evidence.
-Map<ArcanaStage, ArcanaEvidence> _arcanaEvidenceByStage(Object? value) {
-  final raw = _arcanaJsonMap(value);
-  final evidence = <ArcanaStage, ArcanaEvidence>{};
-  for (final entry in raw.entries) {
-    final stage = ArcanaStage.values.byName(entry.key);
-    final candidate = _arcanaJsonMap(entry.value);
-    final nestedStages = candidate.keys
-        .where((key) => ArcanaStage.values.any((stage) => stage.name == key))
-        .toList();
-    if (nestedStages.isEmpty) {
-      evidence[stage] = _arcanaEvidence(candidate);
-      continue;
-    }
-    if (nestedStages.length != candidate.length) {
-      throw const AppFailure(
-        'arcana_contract_error',
-        'Arcana returned an invalid evidence record.',
-      );
-    }
-    for (final nested in candidate.entries) {
-      evidence[ArcanaStage.values.byName(nested.key)] = _arcanaEvidence(
-        _arcanaJsonMap(nested.value),
-      );
-    }
+ArcanaStage? _arcanaStageOrNull(Object? value) {
+  if (value is! String) return null;
+  for (final stage in ArcanaStage.values) {
+    if (stage.name == value) return stage;
   }
+  return null;
+}
+
+/// Normalizes Arcana `stageEvidence` payloads while preserving one canonical
+/// model. Persisted `user_arcana_states` rows can arrive as:
+/// - a canonical `{stageName: {summary, stats, earnedAt}}` map,
+/// - a single- or multi-encoded JSON string,
+/// - a legacy nested stage map inside one stage entry, or
+/// - a character-spread map (`{"0": "{", "1": "\"", ..., "refined": {...}}`)
+///   created when a JSON string was spread into a new stage object.
+Map<ArcanaStage, ArcanaEvidence> _arcanaEvidenceByStage(Object? value) {
+  final evidence = <ArcanaStage, ArcanaEvidence>{};
+  _collectArcanaEvidence(value, evidence, depth: 0);
   return evidence;
 }
 
-Map<String, dynamic> _arcanaJsonMap(Object? value) {
-  if (value is Map<String, dynamic>) return value;
-  if (value is Map) return value.cast<String, dynamic>();
-  if (value is String) {
-    final decoded = jsonDecode(value);
-    if (decoded is Map) return decoded.cast<String, dynamic>();
+void _collectArcanaEvidence(
+  Object? value,
+  Map<ArcanaStage, ArcanaEvidence> out, {
+  required int depth,
+}) {
+  if (value == null || depth > 6) return;
+  final raw = _tryArcanaJsonMap(value);
+  if (raw == null) return;
+
+  // Recover any JSON string that was character-spread into numeric keys
+  // ("0": "{", "1": "\"", ...) before processing explicit stage keys so
+  // newer stage records win on conflict.
+  final spreadChars = <int, String>{};
+  for (final entry in raw.entries) {
+    final index = int.tryParse(entry.key);
+    if (index != null &&
+        index >= 0 &&
+        entry.value is String &&
+        (entry.value as String).length == 1) {
+      spreadChars[index] = entry.value as String;
+    }
   }
-  throw const AppFailure(
-    'arcana_contract_error',
-    'Arcana returned an invalid evidence record.',
-  );
+  if (spreadChars.length >= 2) {
+    final orderedKeys = spreadChars.keys.toList()..sort();
+    final reconstructed = orderedKeys.map((i) => spreadChars[i]!).join();
+    _collectArcanaEvidence(reconstructed, out, depth: depth + 1);
+  }
+
+  for (final entry in raw.entries) {
+    final stage = _arcanaStageOrNull(entry.key);
+    if (stage == null) continue;
+    final candidate = _tryArcanaJsonMap(entry.value);
+    if (candidate == null) continue;
+
+    final nestedStageEntries = candidate.entries
+        .where((item) => _arcanaStageOrNull(item.key) != null)
+        .toList();
+    if (nestedStageEntries.isNotEmpty) {
+      _collectArcanaEvidence(candidate, out, depth: depth + 1);
+      // If the same map also carried direct evidence fields, keep them too.
+      if (candidate.containsKey('summary') ||
+          candidate.containsKey('stats') ||
+          candidate.containsKey('earnedAt')) {
+        out[stage] = _arcanaEvidence(candidate);
+      }
+      continue;
+    }
+
+    out[stage] = _arcanaEvidence(candidate);
+  }
+}
+
+Map<String, dynamic>? _tryArcanaJsonMap(Object? value) {
+  Object? current = value;
+  for (var i = 0; i < 6; i += 1) {
+    if (current is Map<String, dynamic>) return current;
+    if (current is Map) return current.cast<String, dynamic>();
+    if (current is String) {
+      final trimmed = current.trim();
+      if (trimmed.isEmpty) return null;
+      try {
+        current = jsonDecode(trimmed);
+      } catch (_) {
+        return null;
+      }
+      continue;
+    }
+    return null;
+  }
+  return null;
 }
 
 ArcanaEvidence _arcanaEvidence(Map<String, dynamic> map) => ArcanaEvidence(
   summary: map['summary'] as String?,
-  stats:
-      (map['stats'] as Map<String, dynamic>?)?.cast<String, Object?>() ??
-      const {},
-  earnedAt: map['earnedAt'] == null
-      ? null
-      : DateTime.parse(map['earnedAt'] as String),
+  stats: map['stats'] is Map
+      ? (map['stats'] as Map).cast<String, Object?>()
+      : const {},
+  earnedAt: map['earnedAt'] is String
+      ? DateTime.tryParse(map['earnedAt'] as String)
+      : null,
 );
 ArcanaMilestone _arcanaMilestone(Map<String, dynamic> map) => ArcanaMilestone(
-  stage: ArcanaStage.values.byName(map['stage'] as String),
-  description: map['description'] as String,
-  current: map['current'] as int,
-  target: map['target'] as int,
+  stage: _arcanaStageOrNull(map['stage']) ?? ArcanaStage.revealed,
+  description: map['description'] as String? ?? '',
+  current: (map['current'] as num?)?.toInt() ?? 0,
+  target: (map['target'] as num?)?.toInt() ?? 4,
 );
 
 WeightUnit _expoSessionWeightUnit(Map<String, dynamic> body) =>

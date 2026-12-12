@@ -140,6 +140,8 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
       );
     } on AppFailure catch (error) {
       _failure(context, error);
+    } catch (error) {
+      if (mounted) _notice(_messageFor(error));
     } finally {
       if (mounted) setState(() => _reconciling = false);
     }
@@ -157,6 +159,9 @@ class _ArcanaScreenState extends ConsumerState<ArcanaScreen> {
           _notice('Pinned ${card.name} in the ${_slotLabel(slot)} thread.');
         } on AppFailure catch (error) {
           if (mounted) _failure(context, error);
+          rethrow;
+        } catch (error) {
+          if (mounted) _notice(_messageFor(error));
           rethrow;
         }
       },
@@ -466,7 +471,9 @@ class _ArcanaDetailState extends State<_ArcanaDetail> {
   Widget build(BuildContext context) {
     final card = widget.card;
     final revealed = card.stage != ArcanaStage.unrevealed;
-    final evidence = card.stageEvidence[card.stage];
+    final evidence =
+        card.stageEvidence[card.stage] ??
+        (card.stageEvidence.isNotEmpty ? card.stageEvidence.values.last : null);
     final milestone = card.nextMilestone;
     return AlertDialog(
       title: Text(

@@ -232,7 +232,16 @@ class ArcanaController extends AsyncNotifier<ArcanaData> {
   ArcanaRepository get _repository => ref.read(arcanaRepositoryProvider);
 
   @override
-  Future<ArcanaData> build() => ref.watch(arcanaRepositoryProvider).read();
+  Future<ArcanaData> build() {
+    final mode = ref.watch(repositoryModeProvider);
+    final authStatus = ref.watch(
+      authControllerProvider.select((state) => state.status),
+    );
+    if (mode == RepositoryMode.api && authStatus == AuthStatus.loading) {
+      return Completer<ArcanaData>().future;
+    }
+    return ref.watch(arcanaRepositoryProvider).read();
+  }
 
   Future<ArcanaData> refresh() async {
     state = const AsyncLoading();
@@ -501,12 +510,15 @@ class AuthController extends Notifier<AuthState> {
       final session = await (kIsWeb
           ? restore.timeout(Duration(seconds: isMock ? 3 : 35))
           : restore);
-      state = session == null
-          ? const AuthState(AuthStatus.signedOut)
-          : AuthState(
-              AuthStatus.signedIn,
-              await _withSavedWeightUnit(session.user),
-            );
+      if (session == null) {
+        state = const AuthState(AuthStatus.signedOut);
+      } else {
+        _invalidateUserScopedProviders();
+        state = AuthState(
+          AuthStatus.signedIn,
+          await _withSavedWeightUnit(session.user),
+        );
+      }
     } catch (_) {
       state = const AuthState(AuthStatus.signedOut);
     }
